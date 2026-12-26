@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TT-TPrint Bluetooth Diagnostic</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif;background:#111827;color:#f3f4f6;max-width:760px;margin-inline:auto}h1{font-size:1.6rem}p{color:#cbd5e1}.panel{background:#1f2937;border:1px solid #374151;border-radius:12px;padding:16px;margin:16px 0}button{background:#60a5fa;color:#111827;border:0;border-radius:8px;padding:12px 16px;font-weight:700;margin:6px 8px 6px 0}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#030712;padding:14px;border-radius:8px;font:12px/1.45 ui-monospace,monospace;min-height:120px}.status{color:#fbbf24}a{color:#93c5fd}
+</style>
+</head>
+<body>
+<h1>TT-TPrint Bluetooth Diagnostic</h1>
+<p>This page safely inspects the printer connection. It does <strong>not</strong> send print data, feed paper, change print darkness, or alter printer settings.</p>
+<div class="panel">
+  <p>Turn on the printer and disconnect it from iBleem before continuing. Then connect here using Chrome on your Android tablet.</p>
+  <button id="connect">Connect to TT-TPrint</button>
+  <button id="copy" disabled>Copy diagnostic report</button>
+  <button id="disconnect" disabled>Disconnect</button>
+  <p class="status" id="status">Not connected.</p>
+</div>
+<div class="panel">
+  <h2>Diagnostic report</h2>
+  <pre id="report">No diagnostic data yet.</pre>
+</div>
+<p><a href="./">Back to Momir Printer</a></p>
+<script>
+(() => {
+  const UUIDS = {
+    ae30: '0000ae30-0000-1000-8000-00805f9b34fb',
+    ae3a: '0000ae3a-0000-1000-8000-00805f9b34fb',
+    ae01: '0000ae01-0000-1000-8000-00805f9b34fb',
+    ae02: '0000ae02-0000-1000-8000-00805f9b34fb',
+    ae03: '0000ae03-0000-1000-8000-00805f9b34fb',
+    ae04: '0000ae04-0000-1000-8000-00805f9b34fb',
+    ae05: '0000ae05-0000-1000-8000-00805f9b34fb',
+    ae10: '0000ae10-0000-1000-8000-00805f9b34fb',
+    ae3b: '0000ae3b-0000-1000-8000-00805f9b34fb',
+    ae3c: '0000ae3c-0000-1000-8000-00805f9b34fb'
+  };
+  const $ = id => document.getElementById(id);
+  let device = null;
+  let report = [];
+  const hex = value => Array.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength), b => b.toString(16).padStart(2,'0')).join(' ');
+  const add = line => { report.push(line); $('report').textContent = report.join('\n'); };
+  const props = p => ['read','write','writeWithoutResponse','notify','indicate'].filter(k => p[k]).join(', ') || 'none';
+  $('connect').addEventListener('click', async () => {
+    $('connect').disabled = true;
+    report = [];
+    $('report').textContent = '';
+    try {
+      if (!navigator.bluetooth) throw new Error('Web Bluetooth is not available. Open this page in Chrome on Android over HTTPS.');
+      device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[UUIDS.ae30,UUIDS.ae3a]});
+      add('Device: ' + (device.name || '(unnamed)'));
+      device.addEventListener('gattserverdisconnected', () => {
+        $('status').textContent = 'Printer disconnected.';
+        $('disconnect').disabled = true;
+      });
+      const server = await device.gatt.connect();
+      $('status').textContent = 'Connected. Reading services and characteristics…';
+      $('disconnect').disabled = false;
+      const services = await server.getPrimaryServices();
+      for (const service of services) {
+        add('\nService: ' + service.uuid);
+        let chars = [];
+        try { chars = await service.getCharacteristics(); }
+        catch(e) { add('  Could not enumerate characteristics: ' + e.message); continue; }
+        for (const ch of chars) {
+          add('  Characteristic: ' + ch.uuid + ' [' + props(ch.properties) + ']');
+          if (ch.uuid === UUIDS.ae10 && ch.properties.read) {
+            try { const v = await ch.readValue(); add('    AE10 read value: ' + hex(v)); }
+            catch(e) { add('    AE10 read failed: ' + e.message); }
+          }
+          if ((ch.properties.notify || ch.properties.indicate) && [UUIDS.ae02,UUIDS.ae04,UUIDS.ae05,UUIDS.ae3c].includes(ch.uuid)) {
+            try {
+              ch.addEventListener('characteristicvaluechanged', ev => add('    Notification from ' + ch.uuid + ': ' + hex(ev.target.value)));
+              await ch.startNotifications();
+              add('    Notifications enabled (no data sent).');
+            } catch(e) { add('    Notification setup failed: ' + e.message); }
+          }
+        }
+      }
+      add('\nProbe complete. No printer commands or print data were sent.');
+      $('status').textContent = 'Connected. Diagnostic report ready.';
+      $('copy').disabled = false;
+    } catch(e) {
+      add('ERROR: ' + e.name + ': ' + e.message);
+      $('status').textContent = 'Connection or inspection failed.';
+      $('connect').disabled = false;
+    }
+  });
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(report.join('\n')); $('status').textContent = 'Report copied. Paste it into your ChatGPT conversation.'; }
+    catch(e) { $('status').textContent = 'Copy failed. Select and copy the report manually.'; }
+  });
+  $('disconnect').addEventListener('click', () => { if (device?.gatt?.connected) device.gatt.disconnect(); $('status').textContent = 'Disconnected.'; $('disconnect').disabled = true; $('connect').disabled = false; });
+})();
+</script>
+</body>
+</html>
