@@ -140,6 +140,7 @@
 
   <h3>Supported Printers</h3>
   <ul>
+    <li>Tech Theory TT-TPrint (Cat-printer BLE protocol; 384 dots, nominal 58mm class)</li>
     <li>Phomemo M02 (384 dots, 48mm)</li>
     <li>Phomemo M02S (576 dots, 53mm)</li>
     <li>Phomemo M02 Pro (576 dots, 53mm)</li>
@@ -376,6 +377,7 @@ const PRINTER_PROFILES = {
   M04S: { name: 'M04S', width: 1232 },
 };
 let activePrintWidth = 576; // default, updated on connect
+let activeProtocol = 'phomemo';
 const PADDING = 12;
 
 function measureTextLines(ctx, text, maxWidth) {
@@ -515,6 +517,14 @@ function renderCardToCanvas(card, artImg) {
 }
 
 function prepareForPrinter(canvas, printerWidth) {
+  // Scale down to narrower print heads (including the 384-dot TT-TPrint).
+  if (printerWidth < canvas.width) {
+    const scaled = document.createElement('canvas');
+    scaled.width = printerWidth;
+    scaled.height = Math.max(1, Math.round(canvas.height * printerWidth / canvas.width));
+    scaled.getContext('2d').drawImage(canvas, 0, 0, scaled.width, scaled.height);
+    return scaled;
+  }
   // For wide printers (M04S), rotate 90 degrees and top-align
   if (printerWidth > 576) {
     const rotated = document.createElement('canvas');
@@ -532,7 +542,7 @@ function prepareForPrinter(canvas, printerWidth) {
   return canvas;
 }
 
-function canvasToPackedBytes(canvas) {
+function canvasToPackedBytes(canvas, escapeLineFeed = true) {
   const w = canvas.width;
   const h = canvas.height;
   const bytesPerLine = w / 8;
@@ -574,7 +584,7 @@ function canvasToPackedBytes(canvas) {
           byte |= 1 << (7 - bit);
         }
       }
-      if (byte === 0x0a) byte = 0x14;
+      if (escapeLineFeed && byte === 0x0a) byte = 0x14;
       result[outIdx++] = byte;
     }
   }
@@ -586,6 +596,11 @@ function canvasToPackedBytes(canvas) {
 // ============================================================
 const SERVICE_UUID = '0000ff00-0000-1000-8000-00805f9b34fb';
 const WRITE_UUID = '0000ff02-0000-1000-8000-00805f9b34fb';
+const CAT_SERVICE_UUID = '0000ae30-0000-1000-8000-00805f9b34fb';
+const CAT_CONTROL_UUID = '0000ae01-0000-1000-8000-00805f9b34fb';
+const CAT_NOTIFY_UUID = '0000ae02-0000-1000-8000-00805f9b34fb';
+const CAT_DATA_UUID = '0000ae03-0000-1000-8000-00805f9b34fb';
+const CAT_ADV_SERVICE = 0x00af30;
 const MAX_LINES_PER_BLOCK = 255;
 const POST_PRINT_DELAY = 2000;
 
@@ -606,6 +621,11 @@ const FIN_M04  = [0x1b, 0x64, 0x02];
 
 let bleDevice = null;
 let bleCharacteristic = null;
+let catControl = null;
+let catData = null;
+let catNotify = null;
+let catWaiters = new Map();
+let catLastPrintAt = 0;
 let useWriteWithoutResponse = true;
 let activeInitCmds = INIT_M02;
 let activeFinCmds = CMD_FIN_M02;
@@ -613,6 +633,12 @@ let activeFinCmds = CMD_FIN_M02;
 // Remove unused CMD_FEED reference
 function detectPrinterProfile(deviceName) {
   const name = (deviceName || '').toUpperCase();
+  if (name.includes('TT-TPRINT') || name.includes('TT TPRINT')) {
+    activeProtocol = 'cat';
+    activePrintWidth = 384;
+    return 'TT-TPrint';
+  }
+  activeProtocol = 'phomemo';
   if (name.includes('M04')) {
     activePrintWidth = 1232;
     activeInitCmds = INIT_M04;
@@ -686,28 +712,53 @@ async function connectPrinter() {
         { namePrefix: 'M04' },
         { namePrefix: 'M02' },
         { namePrefix: 'T02' },
+        { namePrefix: 'tt-tprint' },
+        { namePrefix: 'TT-TPrint' },
+        { services: [CAT_ADV_SERVICE] },
       ],
-      optionalServices: [SERVICE_UUID],
+      optionalServices: [SERVICE_UUID, CAT_SERVICE_UUID],
     });
 
-    // Attach disconnect listener once per device
     if (!bleDevice._disconnectListenerAttached) {
       bleDevice._disconnectListenerAttached = true;
       bleDevice.addEventListener('gattserverdisconnected', onGattDisconnected);
     }
 
     const server = await bleDevice.gatt.connect();
-    const service = await server.getPrimaryService(SERVICE_UUID);
-    bleCharacteristic = await service.getCharacteristic(WRITE_UUID);
-    useWriteWithoutResponse = bleCharacteristic.properties.writeWithoutResponse;
-
     const profileName = detectPrinterProfile(bleDevice.name);
+
+    if (activeProtocol === 'cat') {
+      const service = await server.getPrimaryService(CAT_SERVICE_UUID);
+      catControl = await service.getCharacteristic(CAT_CONTROL_UUID);
+      catNotify = await service.getCharacteristic(CAT_NOTIFY_UUID);
+      catData = await service.getCharacteristic(CAT_DATA_UUID);
+      catWaiters = new Map();
+      catNotify.addEventListener('characteristicvaluechanged', onCatNotification);
+      await catNotify.startNotifications();
+      const status = await catRequest(0xA1, [0x00], 4000);
+      if (!status || status.length < 7) {
+        throw new Error('TT-TPrint did not answer the Cat-printer status check.');
+      }
+      if (status.length >= 10 && status[9] !== 0) {
+        throw new Error('The printer reports that the paper roll may be empty.');
+      }
+      if (status[6] !== 0) {
+        throw new Error('The printer reports an error (status ' + status[6] + ').');
+      }
+      bleCharacteristic = null;
+    } else {
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      bleCharacteristic = await service.getCharacteristic(WRITE_UUID);
+      useWriteWithoutResponse = bleCharacteristic.properties.writeWithoutResponse;
+    }
+
     printerState = 'ready';
     updatePrinterUI();
     showMessage(`Connected to ${bleDevice.name} (${profileName}, ${activePrintWidth} dots)`);
   } catch (e) {
     printerState = 'disconnected';
     bleCharacteristic = null;
+    catControl = catData = catNotify = null;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
   } finally {
@@ -729,6 +780,153 @@ async function sendData(data) {
     if (chunkCount % chunksPerBurst === 0) {
       await sleep(burstDelay);
     }
+  }
+}
+
+// ============================================================
+// TT-TPrint / Cat-printer BLE protocol (AE30)
+// ============================================================
+const CAT_CMD_STATUS = 0xA1;
+const CAT_CMD_INTENSITY = 0xA2;
+const CAT_CMD_FEED = 0xA3;
+const CAT_CMD_PRINT = 0xA9;
+const CAT_CMD_PRINT_DONE = 0xAA;
+const CAT_CMD_FLUSH = 0xAD;
+
+function catCrc8(bytes, crc = 0) {
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x80) ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+    }
+  }
+  return crc;
+}
+
+function catFrame(command, payload = [0x00]) {
+  const data = Uint8Array.from(payload);
+  const frame = new Uint8Array(8 + data.length);
+  frame.set([0x22, 0x21, command, 0x00, data.length & 0xff, (data.length >> 8) & 0xff]);
+  frame.set(data, 6);
+  frame[6 + data.length] = catCrc8(data);
+  frame[7 + data.length] = 0xff;
+  return frame;
+}
+
+function onCatNotification(event) {
+  const view = event.target.value;
+  const data = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  if (data.length < 7 || data[0] !== 0x22 || data[1] !== 0x21) return;
+  const length = data[4] | (data[5] << 8);
+  if (data.length < 6 + length) return;
+  const command = data[2];
+  const payload = data.slice(6, 6 + length);
+  const waiter = catWaiters.get(command);
+  if (waiter) {
+    catWaiters.delete(command);
+    waiter(payload);
+  }
+}
+
+function catWaitFor(command, timeoutMs = 4000) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      catWaiters.delete(command);
+      resolve(null);
+    }, timeoutMs);
+    catWaiters.set(command, payload => {
+      clearTimeout(timer);
+      resolve(payload);
+    });
+  });
+}
+
+async function catSend(command, payload = [0x00]) {
+  if (!catControl) throw new Error('TT-TPrint is not connected.');
+  await catControl.writeValueWithoutResponse(catFrame(command, payload));
+}
+
+async function catRequest(command, payload = [0x00], timeoutMs = 4000) {
+  const answer = catWaitFor(command, timeoutMs);
+  await catSend(command, payload);
+  return await answer;
+}
+
+function reverseBits(value) {
+  value = ((value & 0xF0) >> 4) | ((value & 0x0F) << 4);
+  value = ((value & 0xCC) >> 2) | ((value & 0x33) << 2);
+  return ((value & 0xAA) >> 1) | ((value & 0x55) << 1);
+}
+
+async function printCatRows(packedBytes) {
+  if (!catControl || !catData) throw new Error('TT-TPrint is not connected.');
+  const rowBytes = 48; // 384 dots across; the measured 56mm roll is in this class
+  if (packedBytes.length % rowBytes !== 0) throw new Error('Image width is not 384 dots.');
+  const lineCount = packedBytes.length / rowBytes;
+  const minLines = 90;
+  const lines = Math.max(lineCount, minLines);
+  if (lines > 65535) throw new Error('Card image is too tall to print.');
+
+  // Cat-printer rows use the low bit for the leftmost dot; the canvas packer
+  // uses the high bit, so reverse each byte before sending.
+  const image = new Uint8Array(lines * rowBytes);
+  for (let i = 0; i < packedBytes.length; i++) image[i] = reverseBits(packedBytes[i]);
+
+  await catSend(CAT_CMD_INTENSITY, [0x5d]);
+  await sleep(100);
+
+  const sinceLast = Date.now() - catLastPrintAt;
+  const minimumGap = 20000;
+  if (catLastPrintAt && sinceLast < minimumGap) await sleep(minimumGap - sinceLast);
+
+  const status = await catRequest(CAT_CMD_STATUS, [0x00], 4000);
+  if (!status || status.length < 9) throw new Error('No status response from TT-TPrint.');
+  if (status.length >= 10 && status[9] !== 0) throw new Error('TT-TPrint reports an empty paper roll.');
+  if (status[6] !== 0) throw new Error('TT-TPrint reports printer error ' + status[6] + '.');
+  if (status[4] > 38) throw new Error('Printer head is too hot (' + status[4] + '°C). Let it cool before printing.');
+
+  const accepted = await catRequest(
+    CAT_CMD_PRINT,
+    [lines & 0xff, (lines >> 8) & 0xff, 0x30, 0x01],
+    5000
+  );
+  if (!accepted) throw new Error('TT-TPrint did not acknowledge the print request.');
+  if (accepted[0] !== 0x00) throw new Error('TT-TPrint refused the print request (code ' + accepted[0] + ').');
+
+  let expectedCrc = 0;
+  let paceMs = 10;
+  for (let row = 0; row < lines; row++) {
+    const line = image.subarray(row * rowBytes, (row + 1) * rowBytes);
+    let sent = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        await catData.writeValueWithoutResponse(line);
+        sent = true;
+        break;
+      } catch (e) {
+        if (attempt === 7) throw e;
+        paceMs = Math.min(paceMs + 3, 45);
+        await sleep(paceMs * (attempt + 2));
+      }
+    }
+    if (!sent) throw new Error('Could not send image row ' + (row + 1) + '.');
+    expectedCrc = catCrc8(line, expectedCrc);
+    await sleep(paceMs);
+  }
+
+  await catSend(CAT_CMD_FLUSH, [0x00]);
+  const done = await catWaitFor(CAT_CMD_PRINT_DONE, 8000 + lines * 70);
+  catLastPrintAt = Date.now();
+  if (!done) throw new Error('Print data was sent, but the printer did not confirm completion.');
+  if (done.length > 1 && done[1] !== expectedCrc) {
+    throw new Error('Printer image check failed (expected CRC ' + expectedCrc + ', received ' + done[1] + ').');
+  }
+  // A small tear-bar feed after the print.
+  try {
+    const feedAnswer = catRequest(CAT_CMD_FEED, [7, 0], 2000);
+    await feedAnswer;
+  } catch (e) {
+    console.warn('Paper feed command was not acknowledged:', e);
   }
 }
 
@@ -755,6 +953,14 @@ async function printCard() {
 
     const rendered = renderCardToCanvas(currentCard, artImg);
     const canvas = prepareForPrinter(rendered, activePrintWidth);
+    if (activeProtocol === 'cat') {
+      const catPacked = canvasToPackedBytes(canvas, false);
+      await printCatRows(catPacked);
+      printerState = 'ready';
+      updatePrinterUI();
+      showMessage('Printed: ' + currentCard.n);
+      return;
+    }
     const bytesPerLine = canvas.width / 8;
     const packed = canvasToPackedBytes(canvas);
     const commands = buildPrintCommands(packed, canvas.height, bytesPerLine, activeInitCmds, activeFinCmds);
