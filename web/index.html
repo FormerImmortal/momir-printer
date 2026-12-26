@@ -869,7 +869,7 @@ async function printCatRows(packedBytes) {
 }
 
 async function printCard() {
-  if (!currentCard || !bleCharacteristic) return;
+  if (!currentCard || (activeProtocol === 'cat' ? !catControl : !bleCharacteristic)) return;
   if (printerState !== 'ready') return;
 
   printerState = 'printing';
