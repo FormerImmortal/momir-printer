@@ -914,13 +914,8 @@ async function printCatRows(packedBytes) {
   const rows = new Uint8Array(packedBytes.length);
   for (let i = 0; i < packedBytes.length; i++) rows[i] = reverseBits(packedBytes[i]);
 
-  // Initial handshake and print configuration observed in the matching
-  // GT01-family protocol capture. These are control/setup packets, not ESC/POS.
-  await catSend(0xA8, [0x00]);
-  await catSend(0xA3, [0x00]);
-  await catSend(0xBB, [0x01]);
-  await sleep(150);
-  await catSend(0xA3, [0x00]);
+  // A8/A3 status probe and BB setup are performed once at connection time.
+  // Do not repeat them here; proceed with the print configuration only.
   await catSend(0xA4, [0x33]);
   await catSend(0xA6, [0xaa, 0x55, 0x17, 0x38, 0x44, 0x5f, 0x5f, 0x5f, 0x44, 0x38, 0x2c]);
   await catSend(0xAF, [0xe0, 0x2e]);
