@@ -842,7 +842,7 @@ async function printCatRows(packedBytes) {
   // GT01-family protocol capture. These are control/setup packets, not ESC/POS.
   await catSend(0xA8, [0x00]);
   await catSend(0xA3, [0x00]);
-  await catSend(0xBB, [0x01, 0x07]);
+  await catSend(0xBB, [0x01]);
   await sleep(150);
   await catSend(0xA3, [0x00]);
   await catSend(0xA4, [0x33]);
