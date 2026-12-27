@@ -640,6 +640,7 @@ let bleDevice = null;
 let bleCharacteristic = null;
 let catControl = null;
 let catNotify = null;
+let catNotifyAlt = null;
 let catStatusConfirmed = false;
 let catNotificationBuffer = [];
 let catStatusWaiters = [];
@@ -712,7 +713,7 @@ function sleep(ms) {
 function onGattDisconnected() {
   printerState = 'disconnected';
   bleCharacteristic = null;
-  catControl = catNotify = null;
+  catControl = catNotify = catNotifyAlt = null;
   catStatusConfirmed = false;
   updatePrinterUI();
   showMessage('Printer disconnected');
@@ -752,18 +753,23 @@ async function connectPrinter() {
       const service = await server.getPrimaryService(CAT_SERVICE_UUID);
       catControl = await service.getCharacteristic(CAT_CONTROL_UUID);
       catNotify = await service.getCharacteristic(CAT_NOTIFY_UUID);
+      catNotifyAlt = await service.getCharacteristic('0000ae04-0000-1000-8000-00805f9b34fb').catch(() => null);
       if (!catControl.properties.writeWithoutResponse) {
         throw new Error('The TT-TPrint control characteristic does not support write-without-response.');
       }
       // Subscribe before the first query; the printer reports state on AE02.
       catNotify.addEventListener('characteristicvaluechanged', onCatNotification);
       await catNotify.startNotifications();
+      if (catNotifyAlt && catNotifyAlt.properties.notify) {
+        catNotifyAlt.addEventListener('characteristicvaluechanged', onCatNotification);
+        await catNotifyAlt.startNotifications();
+      }
       bleCharacteristic = null;
       catStatusConfirmed = false;
       catNotificationCount = 0;
       catLastNotification = '';
       catNotificationBuffer = [];
-      updateCatDiagnostic('Subscribed to AE02. Sending startup/status query…');
+      updateCatDiagnostic(catNotifyAlt ? 'Subscribed to AE02 and AE04. Sending startup/status query…' : 'Subscribed to AE02 (AE04 unavailable). Sending startup/status query…');
       await catProbePrinter();
     } else {
       const service = await server.getPrimaryService(SERVICE_UUID);
@@ -777,7 +783,7 @@ async function connectPrinter() {
   } catch (e) {
     printerState = 'disconnected';
     bleCharacteristic = null;
-    catControl = catNotify = null;
+    catControl = catNotify = catNotifyAlt = null;
     catStatusConfirmed = false;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
@@ -848,11 +854,12 @@ function updateCatDiagnostic(summary, raw) {
 function onCatNotification(event) {
   const view = event.target.value;
   const data = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  const sourceUuid = (event.target.uuid || 'unknown').toUpperCase();
   catNotificationCount++;
-  catLastNotification = catHex(data);
+  catLastNotification = sourceUuid + ': ' + catHex(data);
   updateCatDiagnostic(
-    'Received ' + catNotificationCount + ' BLE notification(s). Last packet: ' + data.length + ' byte(s).',
-    'Latest raw AE02 notification:\n' + catLastNotification
+    'Received ' + catNotificationCount + ' BLE notification(s). Last source: ' + sourceUuid + ', ' + data.length + ' byte(s).',
+    'Latest raw notification:\n' + catLastNotification
   );
   console.log('TT-TPrint notification:', catHex(data));
   // Notifications may contain one complete frame or fragments of a frame.
@@ -883,7 +890,7 @@ function onCatNotification(event) {
       'Parsed frame: command 0x' + response.command.toString(16).toUpperCase() +
       ', direction 0x' + response.direction.toString(16).toUpperCase() +
       ', payload ' + payload.length + ' byte(s).',
-      'Latest raw AE02 notification:\n' + catLastNotification +
+      'Latest raw notification:\n' + catLastNotification +
       '\n\nParsed frame:\n' + response.hex +
       '\n\nPayload:\n' + catHex(payload)
     );
@@ -926,7 +933,7 @@ async function catProbePrinter() {
   console.log('TT-TPrint initial status response:', response.hex);
   updateCatDiagnostic(
     'A3 status response received. This confirms a protocol reply, not yet physical print readiness.',
-    'Latest raw AE02 notification:\n' + catLastNotification +
+    'Latest raw notification:\n' + catLastNotification +
     '\n\nA3 response frame:\n' + response.hex +
     '\n\nA3 payload:\n' + catHex(response.payload)
   );
