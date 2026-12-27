@@ -641,6 +641,7 @@ let bleCharacteristic = null;
 let catControl = null;
 let catNotify = null;
 let catNotifyAlt = null;
+let catNotifyServiceAlt = null;
 let catStatusConfirmed = false;
 let catNotificationBuffer = [];
 let catStatusWaiters = [];
@@ -713,7 +714,7 @@ function sleep(ms) {
 function onGattDisconnected() {
   printerState = 'disconnected';
   bleCharacteristic = null;
-  catControl = catNotify = catNotifyAlt = null;
+  catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = null;
   catStatusConfirmed = false;
   updatePrinterUI();
   showMessage('Printer disconnected');
@@ -754,6 +755,8 @@ async function connectPrinter() {
       catControl = await service.getCharacteristic(CAT_CONTROL_UUID);
       catNotify = await service.getCharacteristic(CAT_NOTIFY_UUID);
       catNotifyAlt = await service.getCharacteristic('0000ae04-0000-1000-8000-00805f9b34fb').catch(() => null);
+      const alternateService = await server.getPrimaryService('0000ae3a-0000-1000-8000-00805f9b34fb').catch(() => null);
+      catNotifyServiceAlt = alternateService ? await alternateService.getCharacteristic('0000ae3c-0000-1000-8000-00805f9b34fb').catch(() => null) : null;
       if (!catControl.properties.writeWithoutResponse) {
         throw new Error('The TT-TPrint control characteristic does not support write-without-response.');
       }
@@ -764,12 +767,18 @@ async function connectPrinter() {
         catNotifyAlt.addEventListener('characteristicvaluechanged', onCatNotification);
         await catNotifyAlt.startNotifications();
       }
+      if (catNotifyServiceAlt && catNotifyServiceAlt.properties.notify) {
+        catNotifyServiceAlt.addEventListener('characteristicvaluechanged', onCatNotification);
+        await catNotifyServiceAlt.startNotifications();
+      }
       bleCharacteristic = null;
       catStatusConfirmed = false;
       catNotificationCount = 0;
       catLastNotification = '';
       catNotificationBuffer = [];
-      updateCatDiagnostic(catNotifyAlt ? 'Subscribed to AE02 and AE04. Sending startup/status query…' : 'Subscribed to AE02 (AE04 unavailable). Sending startup/status query…');
+      updateCatDiagnostic(
+        'Listening on: ' + [catNotify, catNotifyAlt, catNotifyServiceAlt].filter(Boolean).map(c => c.uuid.toUpperCase()).join(', ') + '. Sending startup/status query…'
+      );
       await catProbePrinter();
     } else {
       const service = await server.getPrimaryService(SERVICE_UUID);
@@ -783,11 +792,11 @@ async function connectPrinter() {
   } catch (e) {
     printerState = 'disconnected';
     bleCharacteristic = null;
-    catControl = catNotify = catNotifyAlt = null;
+    catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = null;
     catStatusConfirmed = false;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
-    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/status check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No AE02 notifications received from the printer.');
+    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/status check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No notifications received on AE02, AE04, or AE3C.');
   } finally {
     btn.disabled = false;
   }
