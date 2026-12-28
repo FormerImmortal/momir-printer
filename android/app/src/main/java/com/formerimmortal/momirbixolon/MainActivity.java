@@ -8,13 +8,11 @@ import android.bluetooth.BluetoothSocket;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.View;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.Spinner;
-import android.widget.TextView;
-
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -24,206 +22,103 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int REQUEST_BLUETOOTH_CONNECT = 41;
-    private static final UUID SPP_UUID =
-            UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
-
+    private static final int REQUEST_BT = 41;
+    private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final ArrayList<BluetoothDevice> devices = new ArrayList<>();
     private BluetoothSocket socket;
-    private Spinner printerPicker;
-    private TextView status;
-    private Button connectButton;
-    private Button printButton;
+    private WebView web;
 
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        buildScreen();
-        if (hasBluetoothPermission()) {
-            loadPairedPrinters();
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},
-                    REQUEST_BLUETOOTH_CONNECT);
-        }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(true);
+        web.getSettings().setAllowUniversalAccessFromFileURLs(true);
+        web.setWebViewClient(new WebViewClient());
+        web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new PrinterBridge(), "AndroidPrinter");
+        setContentView(web);
+        web.loadUrl("file:///android_asset/www/index.html");
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BT);
     }
 
-    private void buildScreen() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(28, 36, 28, 28);
-
-        TextView heading = new TextView(this);
-        heading.setText("Momir + BIXOLON");
-        heading.setTextSize(26);
-        root.addView(heading);
-
-        TextView instructions = new TextView(this);
-        instructions.setText("Bluetooth Classic connection test\nChoose a printer already paired in Android Settings.");
-        instructions.setTextSize(16);
-        instructions.setPadding(0, 18, 0, 18);
-        root.addView(instructions);
-
-        printerPicker = new Spinner(this);
-        root.addView(printerPicker);
-
-        connectButton = new Button(this);
-        connectButton.setText("Connect to printer");
-        root.addView(connectButton);
-
-        printButton = new Button(this);
-        printButton.setText("Print test receipt");
-        printButton.setEnabled(false);
-        root.addView(printButton);
-
-        status = new TextView(this);
-        status.setTextSize(15);
-        status.setPadding(0, 24, 0, 0);
-        status.setText("Waiting for Bluetooth permission…");
-        root.addView(status);
-
-        connectButton.setOnClickListener(v -> connectSelectedPrinter());
-        printButton.setOnClickListener(v -> printTestReceipt());
-        setContentView(root);
+    private void js(String script) {
+        runOnUiThread(() -> { if (web != null) web.evaluateJavascript(script, null); });
     }
 
-    private boolean hasBluetoothPermission() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                        == PackageManager.PERMISSION_GRANTED;
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                                           int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_BLUETOOTH_CONNECT) {
-            if (grantResults.length > 0 &&
-                    grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                loadPairedPrinters();
-            } else {
-                setStatus("Bluetooth permission is required to see paired printers.");
-            }
-        }
-    }
-
-    private void loadPairedPrinters() {
-        try {
-            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-            if (adapter == null) {
-                setStatus("This device does not have Bluetooth.");
-                return;
-            }
-            if (!adapter.isEnabled()) {
-                setStatus("Please turn Bluetooth on in Android Settings.");
-                return;
-            }
-            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
-            devices.clear();
-            ArrayList<String> labels = new ArrayList<>();
-            for (BluetoothDevice device : bonded) {
-                devices.add(device);
-                labels.add(device.getName() + "  (" + device.getAddress() + ")");
-            }
-            if (labels.isEmpty()) {
-                labels.add("No paired printers found");
-            }
-            printerPicker.setAdapter(new ArrayAdapter<>(this,
-                    android.R.layout.simple_spinner_dropdown_item, labels));
-            setStatus("Found " + devices.size() + " paired Bluetooth device(s).");
-        } catch (SecurityException e) {
-            setStatus("Bluetooth permission error: " + e.getMessage());
-        }
-    }
-
-    private void connectSelectedPrinter() {
-        if (!hasBluetoothPermission()) {
-            setStatus("Bluetooth permission has not been granted.");
-            return;
-        }
-        int selected = printerPicker.getSelectedItemPosition();
-        if (selected < 0 || selected >= devices.size()) {
-            setStatus("Select a paired printer first.");
-            return;
-        }
-
-        BluetoothDevice device = devices.get(selected);
-        connectButton.setEnabled(false);
-        printButton.setEnabled(false);
-        setStatus("Connecting to " + device.getName() + "…");
-
-        worker.execute(() -> {
+    private class PrinterBridge {
+        @JavascriptInterface public String getPairedPrinters() {
             try {
-                if (socket != null) {
-                    try { socket.close(); } catch (Exception ignored) {}
+                BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
+                if (a == null || !a.isEnabled()) return "[]";
+                Set<BluetoothDevice> paired = a.getBondedDevices();
+                StringBuilder out = new StringBuilder("[");
+                boolean first = true;
+                for (BluetoothDevice d : paired) {
+                    if (!first) out.append(",");
+                    first = false;
+                    out.append("{\"name\":\"").append(escape(d.getName())).append("\",\"address\":\"").append(d.getAddress()).append("\"}");
                 }
-                BluetoothSocket candidate =
-                        device.createRfcommSocketToServiceRecord(SPP_UUID);
-                candidate.connect();
-                socket = candidate;
-                runOnUiThread(() -> {
-                    connectButton.setEnabled(true);
-                    printButton.setEnabled(true);
-                    setStatus("Connected to " + device.getName() + " (" +
-                            device.getAddress() + ").");
-                });
-            } catch (Exception e) {
-                socket = null;
-                runOnUiThread(() -> {
-                    connectButton.setEnabled(true);
-                    printButton.setEnabled(false);
-                    setStatus("Connection failed: " + e.getClass().getSimpleName() +
-                            ": " + e.getMessage());
-                });
-            }
-        });
-    }
+                return out.append("]").toString();
+            } catch (Exception e) { return "[]"; }
+        }
 
-    private void printTestReceipt() {
-        printButton.setEnabled(false);
-        setStatus("Sending test receipt…");
-        worker.execute(() -> {
-            try {
-                if (socket == null || !socket.isConnected()) {
-                    throw new IllegalStateException("Printer is not connected.");
+        @JavascriptInterface public void connect(String address) {
+            worker.execute(() -> {
+                try {
+                    BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
+                    BluetoothDevice d = a.getRemoteDevice(address);
+                    if (socket != null) try { socket.close(); } catch (Exception ignored) {}
+                    BluetoothSocket candidate = d.createRfcommSocketToServiceRecord(SPP);
+                    candidate.connect();
+                    socket = candidate;
+                    js("onAndroidPrinterConnected(true, 'Connected to " + escape(d.getName()) + ".');");
+                } catch (Exception e) {
+                    socket = null;
+                    js("onAndroidPrinterConnected(false, 'Connection failed: " + escape(e.getMessage()) + "');");
                 }
-                OutputStream out = socket.getOutputStream();
-                out.write(new byte[]{0x1B, 0x40}); // ESC @ initialize
-                out.write(new byte[]{0x1B, 0x61, 0x01}); // center
-                out.write("MOMIR PRINTER TEST\n".getBytes(StandardCharsets.US_ASCII));
-                out.write("------------------------------\n".getBytes(StandardCharsets.US_ASCII));
-                out.write("BIXOLON SRP-350plusIII\n".getBytes(StandardCharsets.US_ASCII));
-                out.write("Bluetooth Classic connection OK\n".getBytes(StandardCharsets.US_ASCII));
-                out.write("------------------------------\n".getBytes(StandardCharsets.US_ASCII));
-                out.write("If you can read this, it printed!\n\n\n".getBytes(StandardCharsets.US_ASCII));
-                out.write(new byte[]{0x1B, 0x64, 0x04}); // feed 4 lines
-                out.flush();
-                runOnUiThread(() -> {
-                    printButton.setEnabled(true);
-                    setStatus("Test receipt sent. Check the printer.");
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    printButton.setEnabled(socket != null && socket.isConnected());
-                    setStatus("Print failed: " + e.getClass().getSimpleName() +
-                            ": " + e.getMessage());
-                });
-            }
-        });
+            });
+        }
+
+        @JavascriptInterface public void printRaster(String base64, int width, int height) {
+            worker.execute(() -> {
+                try {
+                    if (socket == null || !socket.isConnected()) throw new IllegalStateException("Printer is not connected");
+                    if (width <= 0 || width % 8 != 0 || width > 576 || height <= 0 || height > 12000)
+                        throw new IllegalArgumentException("Unsupported image dimensions");
+                    byte[] raster = Base64.decode(base64, Base64.DEFAULT);
+                    int rowBytes = width / 8;
+                    if (raster.length != rowBytes * height) throw new IllegalArgumentException("Image data length mismatch");
+                    OutputStream out = socket.getOutputStream();
+                    out.write(new byte[]{0x1B, 0x40});
+                    out.write(new byte[]{0x1D, 0x76, 0x30, 0x00,
+                        (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
+                        (byte)(height & 0xff), (byte)((height >> 8) & 0xff)});
+                    out.write(raster);
+                    out.write(new byte[]{0x1B, 0x64, 0x04});
+                    out.flush();
+                    js("onAndroidPrintComplete(true, 'Printed: card sent to BIXOLON.');");
+                } catch (Exception e) {
+                    js("onAndroidPrintComplete(false, 'Print failed: " + escape(e.getMessage()) + "');");
+                }
+            });
+        }
     }
 
-    private void setStatus(String message) {
-        if (status != null) status.setText(message);
+    private static String escape(String value) {
+        if (value == null) return "Unknown error";
+        return value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ");
     }
 
-    @Override
-    protected void onDestroy() {
+    @Override public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
+    }
+    @Override protected void onDestroy() {
         super.onDestroy();
-        worker.execute(() -> {
-            if (socket != null) {
-                try { socket.close(); } catch (Exception ignored) {}
-            }
-        });
+        worker.execute(() -> { if (socket != null) try { socket.close(); } catch (Exception ignored) {} });
         worker.shutdown();
+        if (web != null) web.destroy();
     }
 }
