@@ -105,30 +105,71 @@ public class MainActivity extends Activity {
                     byte[] raster = Base64.decode(base64, Base64.DEFAULT);
                     int rowBytes = width / 8;
                     if (raster.length != rowBytes * height) throw new IllegalArgumentException("Image data length mismatch");
+
                     OutputStream out = socket.getOutputStream();
+                    InputStream in = socket.getInputStream();
                     out.write(new byte[]{0x1B, 0x40});
-                    out.write(new byte[]{0x1D, 0x76, 0x30, 0x00,
-                        (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
-                        (byte)(height & 0xff), (byte)((height >> 8) & 0xff)});
-                    // Stream raster data in small paced blocks. Sending the full
-                    // bitmap in one write can overrun some printer Bluetooth buffers.
-                    final int chunkSize = 1024;
-                    for (int offset = 0; offset < raster.length; offset += chunkSize) {
-                        int count = Math.min(chunkSize, raster.length - offset);
-                        out.write(raster, offset, count);
+                    out.flush();
+
+                    // Send independent 64-row raster bands instead of one very tall
+                    // GS v 0 job. This creates safe command boundaries where we can
+                    // ask the SRP-350plusIII for real-time status without inserting
+                    // status bytes into the middle of raster image data.
+                    final int bandRows = 64;
+                    int missingStatusReplies = 0;
+                    for (int firstRow = 0; firstRow < height; firstRow += bandRows) {
+                        int rows = Math.min(bandRows, height - firstRow);
+                        int bandLength = rowBytes * rows;
+                        byte[] header = new byte[]{0x1D, 0x76, 0x30, 0x00,
+                            (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
+                            (byte)(rows & 0xff), (byte)((rows >> 8) & 0xff)};
+                        out.write(header);
+                        int offset = firstRow * rowBytes;
+                        out.write(raster, offset, bandLength);
                         out.flush();
-                        try { Thread.sleep(2); } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                            throw new IllegalStateException("Print interrupted");
+
+                        // DLE EOT 1 returns one status byte. Bit 3 indicates
+                        // that the printer is offline. Some Bluetooth interfaces
+                        // do not return status bytes, so a missing reply is logged
+                        // but does not abort an otherwise valid print.
+                        out.write(new byte[]{0x10, 0x04, 0x01});
+                        out.flush();
+                        int status = readStatusByte(in, 300);
+                        if (status < 0) {
+                            missingStatusReplies++;
+                            try { Thread.sleep(60); } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException("Print interrupted");
+                            }
+                        } else if ((status & 0x08) != 0) {
+                            throw new IllegalStateException("Printer reports it is offline (status 0x"
+                                + Integer.toHexString(status) + ")");
                         }
                     }
+
                     out.write(new byte[]{0x1B, 0x64, 0x04});
                     out.flush();
-                    js("onAndroidPrintComplete(true, 'Printed: card sent to BIXOLON.');");
+                    String detail = missingStatusReplies == 0
+                        ? "Printed: card sent to BIXOLON; printer status confirmed."
+                        : "Printed: card sent in small sections. Printer did not return "
+                            + missingStatusReplies + " status replies.";
+                    js("onAndroidPrintComplete(true, '" + escape(detail) + "');");
                 } catch (Exception e) {
                     js("onAndroidPrintComplete(false, 'Print failed: " + escape(e.getMessage()) + "');");
                 }
             });
+        }
+
+        private int readStatusByte(InputStream in, long timeoutMs) throws Exception {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (in.available() > 0) return in.read() & 0xff;
+                try { Thread.sleep(10); } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Print interrupted");
+                }
+            }
+            return -1;
         }
     }
 
