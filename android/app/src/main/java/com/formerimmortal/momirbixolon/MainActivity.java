@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
                     out.flush();
                     js("onAndroidPrintComplete(true, 'Image data sent. Printer connection retained.');");
                 } catch (Exception e) {
-                    boolean connected = socket != null && socket.isConnected() && !socket.isClosed();
+                    boolean connected = socket != null && socket.isConnected();
                     js("onAndroidPrintComplete(false, '" + escape(e.getMessage()) + "', " + connected + ");");
                 }
             });
