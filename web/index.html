@@ -831,9 +831,9 @@ async function sendData(data) {
 
 // ============================================================
 // ============================================================
-// TT-TPrint / GT01-style BLE protocol (AE30 / AE01)
-// The user's discovered GATT layout matches the GT01/iPrint family.
-// This is still experimental until verified on the physical printer.
+// TT-TPrint / MXW01-style BLE protocol (AE30 / AE01 / AE03)
+// Commands and raster transfer are based on the captured working iBleem session.
+// Momir's physical print test is still pending.
 // ============================================================
 function catCrc8(bytes) {
   let crc = 0;
