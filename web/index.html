@@ -641,6 +641,7 @@ const FIN_M04  = [0x1b, 0x64, 0x02];
 let bleDevice = null;
 let bleCharacteristic = null;
 let catControl = null;
+let catData = null;
 let catNotify = null;
 let catNotifyAlt = null;
 let catIndicate = null;
@@ -717,7 +718,7 @@ function sleep(ms) {
 function onGattDisconnected() {
   printerState = 'disconnected';
   bleCharacteristic = null;
-  catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = catIndicate = null;
+  catControl = catData = catNotify = catNotifyAlt = catNotifyServiceAlt = catIndicate = null;
   catStatusConfirmed = false;
   updatePrinterUI();
   showMessage('Printer disconnected');
@@ -756,13 +757,14 @@ async function connectPrinter() {
     if (activeProtocol === 'cat') {
       const service = await server.getPrimaryService(CAT_SERVICE_UUID);
       catControl = await service.getCharacteristic(CAT_CONTROL_UUID);
+      catData = await service.getCharacteristic(CAT_DATA_UUID);
       catNotify = await service.getCharacteristic(CAT_NOTIFY_UUID);
       catNotifyAlt = await service.getCharacteristic('0000ae04-0000-1000-8000-00805f9b34fb').catch(() => null);
       catIndicate = await service.getCharacteristic(CAT_INDICATE_UUID).catch(() => null);
       const alternateService = await server.getPrimaryService(CAT_ALT_SERVICE_UUID).catch(() => null);
       catNotifyServiceAlt = alternateService ? await alternateService.getCharacteristic('0000ae3c-0000-1000-8000-00805f9b34fb').catch(() => null) : null;
-      if (!catControl.properties.writeWithoutResponse) {
-        throw new Error('The TT-TPrint control characteristic does not support write-without-response.');
+      if (!catControl.properties.writeWithoutResponse || !catData.properties.writeWithoutResponse) {
+        throw new Error('The TT-TPrint control or image-data characteristic does not support write-without-response.');
       }
       // Subscribe before the first query; the printer reports state on AE02.
       catNotify.addEventListener('characteristicvaluechanged', onCatNotification);
@@ -800,7 +802,7 @@ async function connectPrinter() {
   } catch (e) {
     printerState = 'disconnected';
     bleCharacteristic = null;
-    catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = null;
+    catControl = catData = catNotify = catNotifyAlt = catNotifyServiceAlt = null;
     catStatusConfirmed = false;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
@@ -844,13 +846,16 @@ function catCrc8(bytes) {
   return crc;
 }
 
-function catFrame(command, payload = [0x00]) {
+// The control commands below follow the byte framing captured from iBleem.
+// B1/A1/A2 use the observed CRC-8 + FF footer. A9 and AD use the
+// zero-checksum/zero-footer form seen in the working print session.
+function catFrame(command, payload = [0x00], checksumOverride = null, footer = 0xff) {
   const data = Uint8Array.from(payload);
   const frame = new Uint8Array(8 + data.length);
-  frame.set([0x51, 0x78, command, 0x00, data.length & 0xff, (data.length >> 8) & 0xff]);
+  frame.set([0x22, 0x21, command, 0x00, data.length & 0xff, (data.length >> 8) & 0xff]);
   frame.set(data, 6);
-  frame[6 + data.length] = catCrc8(data);
-  frame[7 + data.length] = 0xff;
+  frame[6 + data.length] = checksumOverride === null ? catCrc8(data) : checksumOverride;
+  frame[7 + data.length] = footer;
   return frame;
 }
 
@@ -874,123 +879,107 @@ function onCatNotification(event) {
   const sourceUuid = (event.target.uuid || 'unknown').toUpperCase();
   catNotificationCount++;
   catLastNotification = sourceUuid + ': ' + catHex(data);
-  updateCatDiagnostic(
-    'Received ' + catNotificationCount + ' BLE notification(s). Last source: ' + sourceUuid + ', ' + data.length + ' byte(s).',
-    'Latest raw notification:\n' + catLastNotification
-  );
-  console.log('TT-TPrint notification:', catHex(data));
-  // Notifications may contain one complete frame or fragments of a frame.
+  console.log('TT-TPrint notification:', catLastNotification);
+
   catNotificationBuffer.push(...data);
-  while (catNotificationBuffer.length >= 8) {
-    let start = catNotificationBuffer.findIndex((v, i, a) => v === 0x51 && a[i + 1] === 0x78);
+  while (catNotificationBuffer.length >= 7) {
+    const start = catNotificationBuffer.findIndex((v, i, a) => v === 0x22 && a[i + 1] === 0x21);
     if (start < 0) {
       catNotificationBuffer = catNotificationBuffer.slice(-1);
       break;
     }
     if (start > 0) catNotificationBuffer.splice(0, start);
-    if (catNotificationBuffer.length < 8) break;
+    if (catNotificationBuffer.length < 6) break;
+
     const length = catNotificationBuffer[4] | (catNotificationBuffer[5] << 8);
-    const frameLength = 8 + length;
-    if (frameLength > 512) {
+    const frameLength = 7 + length; // six-byte header, payload, one observed footer byte
+    if (frameLength > 1024) {
       catNotificationBuffer.shift();
       continue;
     }
     if (catNotificationBuffer.length < frameLength) break;
+
     const frame = Uint8Array.from(catNotificationBuffer.splice(0, frameLength));
-    const payload = frame.slice(6, 6 + length);
-    if (frame[frameLength - 1] !== 0xff || frame[frameLength - 2] !== catCrc8(payload)) {
-      console.warn('Ignoring malformed TT-TPrint response:', catHex(frame));
-      continue;
-    }
-    const response = { command: frame[2], direction: frame[3], payload, hex: catHex(frame) };
+    const response = {
+      command: frame[2],
+      direction: frame[3],
+      payload: frame.slice(6, 6 + length),
+      footer: frame[frameLength - 1],
+      hex: catHex(frame),
+    };
     updateCatDiagnostic(
-      'Parsed frame: command 0x' + response.command.toString(16).toUpperCase() +
-      ', direction 0x' + response.direction.toString(16).toUpperCase() +
-      ', payload ' + payload.length + ' byte(s).',
-      'Latest raw notification:\n' + catLastNotification +
-      '\n\nParsed frame:\n' + response.hex +
-      '\n\nPayload:\n' + catHex(payload)
+      'Printer response 0x' + response.command.toString(16).toUpperCase() +
+      ' received (' + response.payload.length + ' payload byte(s)).',
+      'Source: ' + sourceUuid +
+      '\\nRaw notification: ' + catLastNotification +
+      '\\n\\nParsed response: ' + response.hex +
+      '\\nPayload: ' + catHex(response.payload)
     );
     console.log('TT-TPrint parsed response:', response);
-    if (response.direction === 0x01) {
-      for (const waiter of [...catStatusWaiters]) {
-        if (waiter.command === response.command) {
-          clearTimeout(waiter.timer);
-          catStatusWaiters = catStatusWaiters.filter(w => w !== waiter);
-          waiter.resolve(response);
-        }
+
+    for (const waiter of [...catStatusWaiters]) {
+      if (waiter.command === response.command) {
+        clearTimeout(waiter.timer);
+        catStatusWaiters = catStatusWaiters.filter(w => w !== waiter);
+        waiter.resolve(response);
       }
     }
   }
 }
 
-function waitForCatResponse(command, timeoutMs = 3500) {
+function waitForCatResponse(command, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const waiter = {
       command,
       resolve,
       timer: setTimeout(() => {
         catStatusWaiters = catStatusWaiters.filter(w => w !== waiter);
-        reject(new Error('No response to printer command 0x' + command.toString(16).toUpperCase() + ' within ' + timeoutMs + ' ms.'));
+        reject(new Error('No printer response to command 0x' + command.toString(16).toUpperCase() + ' within ' + timeoutMs + ' ms.'));
       }, timeoutMs),
     };
     catStatusWaiters.push(waiter);
   });
 }
 
+async function catWriteControl(bytes) {
+  if (!catControl) throw new Error('TT-TPrint control channel is unavailable.');
+  await catControl.writeValueWithoutResponse(bytes);
+}
+
 async function catProbePrinter() {
-  if (!catControl || !catNotify) throw new Error('TT-TPrint BLE channels are unavailable.');
-  catNotificationBuffer = [];
-
-  // Test A8 (device information) alone first. Do not send A3 or any
-  // print/setup commands unless the printer demonstrates that it speaks
-  // this framed protocol by answering A8.
-  updateCatDiagnostic(
-    'Listening for printer replies. Sending A8 device-information request only…',
-    'No response bytes received yet.'
-  );
-  const infoPromise = waitForCatResponse(0xA8, 3500);
-  await catWriteBytes(catFrame(0xA8, [0x00]));
-  const infoResponse = await infoPromise;
-  updateCatDiagnostic(
-    'A8 device-information response received. The printer recognizes the framed protocol.',
-    'Latest raw notification:\n' + catLastNotification +
-    '\n\nA8 response frame:\n' + infoResponse.hex +
-    '\n\nA8 payload:\n' + catHex(infoResponse.payload) +
-    '\n\nNo print data has been sent.'
-  );
-
-  // Only after A8 is positively acknowledged, test A3 independently.
-  const statusPromise = waitForCatResponse(0xA3, 3500);
-  updateCatDiagnostic(
-    'A8 was acknowledged. Now sending the separate A3 status request…',
-    'A8 response:\n' + infoResponse.hex + '\n\nWaiting for A3…'
-  );
-  await catWriteBytes(catFrame(0xA3, [0x00]));
-  const statusResponse = await statusPromise;
-  updateCatDiagnostic(
-    'A3 status response received. Protocol replies are confirmed, but physical print readiness is not.',
-    'A8 response:\n' + infoResponse.hex +
-    '\n\nA3 response:\n' + statusResponse.hex +
-    '\n\nA3 payload:\n' + catHex(statusResponse.payload) +
-    '\n\nNo print data has been sent.'
-  );
-  catStatusConfirmed = true;
-}
-
-async function catWriteBytes(bytes) {
-  if (!catControl) throw new Error('TT-TPrint is not connected.');
-  // 20-byte writes are compatible with the default BLE ATT payload size.
-  // The printer consumes the byte stream across successive writes.
-  const chunkSize = 20;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    await catControl.writeValueWithoutResponse(bytes.slice(offset, Math.min(offset + chunkSize, bytes.length)));
-    await sleep(12);
+  if (!catControl || !catData || !catNotify) {
+    throw new Error('TT-TPrint control, data, or notification channel is unavailable.');
   }
-}
+  catNotificationBuffer = [];
+  catStatusWaiters = [];
+  catStatusConfirmed = false;
 
-async function catSend(command, payload = [0x00]) {
-  await catWriteBytes(catFrame(command, payload));
+  updateCatDiagnostic('Querying TT-TPrint firmware and status on the observed MXW01 protocol…', 'Waiting for B1 firmware response.');
+  const versionPromise = waitForCatResponse(0xB1, 5000);
+  await catWriteControl(catFrame(0xB1, [0x00]));
+  const versionResponse = await versionPromise;
+
+  const statusPromise = waitForCatResponse(0xA1, 5000);
+  await catWriteControl(catFrame(0xA1, [0x00]));
+  const statusResponse = await statusPromise;
+  if (statusResponse.payload.length < 10 || statusResponse.payload[9] !== 0x00) {
+    throw new Error('Printer status did not report the ready/OK flag. Status: ' + catHex(statusResponse.payload));
+  }
+
+  // Match iBleem's observed default print intensity.
+  await catWriteControl(catFrame(0xA2, [0x5d]));
+  await sleep(100);
+
+  const firmware = new TextDecoder().decode(versionResponse.payload).replace(/\\0+$/g, '');
+  catStatusConfirmed = true;
+  updateCatDiagnostic(
+    'Printer responded. Firmware ' + firmware + '; status OK; 384-dot print channel ready.',
+    'Firmware response: ' + versionResponse.hex +
+    '\\nStatus response: ' + statusResponse.hex +
+    '\\nStatus payload: ' + catHex(statusResponse.payload) +
+    '\\nIntensity command sent: ' + catHex(catFrame(0xA2, [0x5d])) +
+    '\\nNo image data has been sent yet.'
+  );
 }
 
 function reverseBits(value) {
@@ -1000,40 +989,47 @@ function reverseBits(value) {
 }
 
 async function printCatRows(packedBytes) {
-  if (!catControl) throw new Error('TT-TPrint is not connected.');
-  const rowBytes = 48; // 384 dots across
-  if (packedBytes.length % rowBytes !== 0) throw new Error('Image width is not 384 dots.');
+  if (!catControl || !catData || !catStatusConfirmed) {
+    throw new Error('TT-TPrint is not connected and status-confirmed.');
+  }
+  const rowBytes = 48;
+  if (packedBytes.length === 0 || packedBytes.length % rowBytes !== 0) {
+    throw new Error('The TT-TPrint image must be a non-empty 384-dot bitmap.');
+  }
   const lineCount = packedBytes.length / rowBytes;
   if (lineCount > 65535) throw new Error('Card image is too tall to print.');
 
-  // The captured GT01/iPrint raster stream sends one A2 packet per 384-dot row.
-  // The printer's classic raster convention is LSB-first, so reverse each byte.
-  const rows = new Uint8Array(packedBytes.length);
-  for (let i = 0; i < packedBytes.length; i++) rows[i] = reverseBits(packedBytes[i]);
-
-  // A8/A3 status probe and BB setup are performed once at connection time.
-  // Do not repeat them here; proceed with the print configuration only.
-  await catSend(0xA4, [0x33]);
-  await catSend(0xA6, [0xaa, 0x55, 0x17, 0x38, 0x44, 0x5f, 0x5f, 0x5f, 0x44, 0x38, 0x2c]);
-  await catSend(0xAF, [0xe0, 0x2e]);
-  await catSend(0xBE, [0x00]);
-  await catSend(0xBD, [0x1e]);
-
-  for (let row = 0; row < lineCount; row++) {
-    const line = rows.subarray(row * rowBytes, (row + 1) * rowBytes);
-    await catSend(0xA2, line);
-    if (row % 20 === 19) {
-      showMessage('Sending card to TT-TPrint… ' + (row + 1) + '/' + lineCount + ' lines');
-    }
+  // Momir's canvas encoder uses black=1 and MSB-left. The captured iBleem
+  // raster is bit-reversed and polarity-inverted relative to that encoding.
+  const raster = new Uint8Array(packedBytes.length);
+  for (let i = 0; i < packedBytes.length; i++) {
+    raster[i] = reverseBits((~packedBytes[i]) & 0xff);
   }
 
-  // End-of-job sequence observed in the GT01-family capture.
-  await catSend(0xBD, [0x19]);
-  await catSend(0xA1, [0x30, 0x00]);
-  await catSend(0xA1, [0x30, 0x00]);
-  await catSend(0xBD, [0x19]);
-  await catSend(0xA6, [0xaa, 0x55, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17]);
-  await catSend(0xA3, [0x00]);
+  const requestPayload = [lineCount & 0xff, (lineCount >> 8) & 0xff, 0x30, 0x00];
+  const requestPromise = waitForCatResponse(0xA9, 5000);
+  await catWriteControl(catFrame(0xA9, requestPayload, 0x00, 0x00));
+  const requestResponse = await requestPromise;
+  if (!requestResponse.payload.length || requestResponse.payload[0] !== 0x00) {
+    throw new Error('Printer rejected the print request: ' + catHex(requestResponse.payload));
+  }
+
+  // iBleem used 480-byte AE03 writes, paced about 40 ms apart. Each block
+  // contains ten 384-dot rows; the final block may be shorter.
+  const chunkSize = 480;
+  for (let offset = 0; offset < raster.length; offset += chunkSize) {
+    const chunk = raster.slice(offset, Math.min(offset + chunkSize, raster.length));
+    await catData.writeValueWithoutResponse(chunk);
+    const rowsSent = Math.min(lineCount, Math.floor((offset + chunk.length) / rowBytes));
+    showMessage('Sending card to TT-TPrint… ' + rowsSent + '/' + lineCount + ' lines');
+    await sleep(40);
+  }
+
+  // Register before flushing so a fast completion event cannot be missed.
+  const completionTimeout = Math.max(15000, lineCount * 35 + 5000);
+  const completionPromise = waitForCatResponse(0xAA, completionTimeout);
+  await catWriteControl(catFrame(0xAD, [0x00], 0x00, 0x00));
+  return await completionPromise;
 }
 
 async function printCard() {
@@ -1062,10 +1058,11 @@ async function printCard() {
     if (activeProtocol === 'cat') {
       const catPacked = canvasToPackedBytes(canvas, false);
       if (!catStatusConfirmed) throw new Error('Printer status has not been confirmed. Reconnect before printing.');
-      await printCatRows(catPacked);
+      const completion = await printCatRows(catPacked);
       printerState = 'ready';
       updatePrinterUI();
-      showMessage('Data sent; physical printing is not yet confirmed.');
+      showMessage('Printed: ' + currentCard.n + ' (printer confirmed completion).');
+      updateCatDiagnostic('Printer confirmed print completion (AA).', 'Completion response: ' + completion.hex);
       return;
     }
     const bytesPerLine = canvas.width / 8;
@@ -1078,8 +1075,13 @@ async function printCard() {
     updatePrinterUI();
     showMessage('Printed: ' + currentCard.n);
   } catch (e) {
-    printerState = 'disconnected';
-    bleCharacteristic = null;
+    const stillConnected = !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
+    printerState = stillConnected ? 'ready' : 'disconnected';
+    if (!stillConnected) {
+      bleCharacteristic = null;
+      catControl = catData = catNotify = catNotifyAlt = catNotifyServiceAlt = catIndicate = null;
+      catStatusConfirmed = false;
+    }
     updatePrinterUI();
     showMessage('Print failed: ' + e.message);
   }
