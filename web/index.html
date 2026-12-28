@@ -954,26 +954,26 @@ async function catProbePrinter() {
   const infoResponse = await infoPromise;
   updateCatDiagnostic(
     'A8 device-information response received. The printer recognizes the framed protocol.',
-    'Latest raw notification:\\n' + catLastNotification +
-    '\\n\\nA8 response frame:\\n' + infoResponse.hex +
-    '\\n\\nA8 payload:\\n' + catHex(infoResponse.payload) +
-    '\\n\\nNo print data has been sent.'
+    'Latest raw notification:\n' + catLastNotification +
+    '\n\nA8 response frame:\n' + infoResponse.hex +
+    '\n\nA8 payload:\n' + catHex(infoResponse.payload) +
+    '\n\nNo print data has been sent.'
   );
 
   // Only after A8 is positively acknowledged, test A3 independently.
   const statusPromise = waitForCatResponse(0xA3, 3500);
   updateCatDiagnostic(
     'A8 was acknowledged. Now sending the separate A3 status request…',
-    'A8 response:\\n' + infoResponse.hex + '\\n\\nWaiting for A3…'
+    'A8 response:\n' + infoResponse.hex + '\n\nWaiting for A3…'
   );
   await catWriteBytes(catFrame(0xA3, [0x00]));
   const statusResponse = await statusPromise;
   updateCatDiagnostic(
     'A3 status response received. Protocol replies are confirmed, but physical print readiness is not.',
-    'A8 response:\\n' + infoResponse.hex +
-    '\\n\\nA3 response:\\n' + statusResponse.hex +
-    '\\n\\nA3 payload:\\n' + catHex(statusResponse.payload) +
-    '\\n\\nNo print data has been sent.'
+    'A8 response:\n' + infoResponse.hex +
+    '\n\nA3 response:\n' + statusResponse.hex +
+    '\n\nA3 payload:\n' + catHex(statusResponse.payload) +
+    '\n\nNo print data has been sent.'
   );
   catStatusConfirmed = true;
 }
