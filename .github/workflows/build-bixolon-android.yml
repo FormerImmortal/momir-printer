@@ -36,7 +36,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
+      - name: Package Momir web app into Android assets\n        run: |\n          mkdir -p android/app/src/main/assets/www\n          cp -R web/. android/app/src/main/assets/www/\n\n      - name: Build debug APK
         run: gradle -p android assembleDebug
 
       - name: Upload debug APK
