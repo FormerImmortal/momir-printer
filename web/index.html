@@ -911,9 +911,9 @@ function onCatNotification(event) {
       'Printer response 0x' + response.command.toString(16).toUpperCase() +
       ' received (' + response.payload.length + ' payload byte(s)).',
       'Source: ' + sourceUuid +
-      '\\nRaw notification: ' + catLastNotification +
-      '\\n\\nParsed response: ' + response.hex +
-      '\\nPayload: ' + catHex(response.payload)
+      '\nRaw notification: ' + catLastNotification +
+      '\n\nParsed response: ' + response.hex +
+      '\nPayload: ' + catHex(response.payload)
     );
     console.log('TT-TPrint parsed response:', response);
 
@@ -970,15 +970,15 @@ async function catProbePrinter() {
   await catWriteControl(catFrame(0xA2, [0x5d]));
   await sleep(100);
 
-  const firmware = new TextDecoder().decode(versionResponse.payload).replace(/\\0+$/g, '');
+  const firmware = new TextDecoder().decode(versionResponse.payload).replace(/\0+$/g, '');
   catStatusConfirmed = true;
   updateCatDiagnostic(
     'Printer responded. Firmware ' + firmware + '; status OK; 384-dot print channel ready.',
     'Firmware response: ' + versionResponse.hex +
-    '\\nStatus response: ' + statusResponse.hex +
-    '\\nStatus payload: ' + catHex(statusResponse.payload) +
-    '\\nIntensity command sent: ' + catHex(catFrame(0xA2, [0x5d])) +
-    '\\nNo image data has been sent yet.'
+    '\nStatus response: ' + statusResponse.hex +
+    '\nStatus payload: ' + catHex(statusResponse.payload) +
+    '\nIntensity command sent: ' + catHex(catFrame(0xA2, [0x5d])) +
+    '\nNo image data has been sent yet.'
   );
 }
 
