@@ -375,7 +375,7 @@ async function roll() {
   }
   showMessage('');
 
-  if (!isIOS) {
+  if (!isIOS || isAndroidNative) {
     document.getElementById('printBtn').disabled = (printerState !== 'ready');
   }
 
@@ -394,7 +394,22 @@ const PRINTER_PROFILES = {
   M04S: { name: 'M04S', width: 1232 },
 };
 let activePrintWidth = 576; // default, updated on connect
-let activeProtocol = 'phomemo';
+let activeProtocol = window.AndroidPrinter ? 'android' : 'phomemo';
+const isAndroidNative = !!window.AndroidPrinter;
+
+function onAndroidPrinterConnected(ok, message) {
+  printerState = ok ? 'ready' : 'disconnected';
+  updatePrinterUI();
+  document.getElementById('connectBtn').disabled = false;
+  showMessage(message || (ok ? 'Connected to BIXOLON printer.' : 'Could not connect to printer.'));
+}
+
+function onAndroidPrintComplete(ok, message) {
+  printerState = ok ? 'ready' : 'disconnected';
+  updatePrinterUI();
+  document.getElementById('printBtn').disabled = !ok;
+  showMessage(message || (ok ? 'Card printed.' : 'Printing failed.'));
+}
 const PADDING = 12;
 
 function measureTextLines(ctx, text, maxWidth) {
@@ -725,6 +740,16 @@ function onGattDisconnected() {
 }
 
 async function connectPrinter() {
+  if (isAndroidNative) {
+    const devices = JSON.parse(window.AndroidPrinter.getPairedPrinters() || '[]');
+    if (!devices.length) { showMessage('No paired Bluetooth printers. Pair the BIXOLON in Android Settings first.'); return; }
+    const printer = devices.find(d => (d.name || '').toUpperCase().includes('BLUETOOTH PRINTER')) || devices[0];
+    printerState = 'connecting'; updatePrinterUI();
+    document.getElementById('connectBtn').disabled = true;
+    showMessage('Connecting to ' + printer.name + '…');
+    window.AndroidPrinter.connect(printer.address);
+    return;
+  }
   if (isIOS) return;
   const btn = document.getElementById('connectBtn');
   btn.disabled = true;
@@ -1049,7 +1074,7 @@ async function printCatRows(packedBytes) {
 }
 
 async function printCard() {
-  if (!currentCard || (activeProtocol === 'cat' ? (!catControl || !catStatusConfirmed) : !bleCharacteristic)) return;
+  if (!currentCard || (activeProtocol === 'android' ? !isAndroidNative : (activeProtocol === 'cat' ? (!catControl || !catStatusConfirmed) : !bleCharacteristic))) return;
   if (printerState !== 'ready') return;
 
   printerState = 'printing';
@@ -1071,6 +1096,13 @@ async function printCard() {
 
     const rendered = renderCardToCanvas(currentCard, artImg);
     const canvas = prepareForPrinter(rendered, activePrintWidth);
+    if (activeProtocol === 'android') {
+      const packed = canvasToPackedBytes(canvas, false);
+      let binary = '';
+      for (let i = 0; i < packed.length; i += 0x8000) binary += String.fromCharCode(...packed.subarray(i, i + 0x8000));
+      window.AndroidPrinter.printRaster(btoa(binary), canvas.width, canvas.height);
+      return;
+    }
     if (activeProtocol === 'cat') {
       const catPacked = canvasToPackedBytes(canvas, false);
       if (!catStatusConfirmed) throw new Error('Printer status has not been confirmed. Reconnect before printing.');
@@ -1091,7 +1123,7 @@ async function printCard() {
     updatePrinterUI();
     showMessage('Printed: ' + currentCard.n);
   } catch (e) {
-    const stillConnected = !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
+    const stillConnected = activeProtocol === 'android' ? true : !!(bleDevice && bleDevice.gatt && bleDevice.gatt.connected);
     printerState = stillConnected ? 'ready' : 'disconnected';
     if (!stillConnected) {
       bleCharacteristic = null;
