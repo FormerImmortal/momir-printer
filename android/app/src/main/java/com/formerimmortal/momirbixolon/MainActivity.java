@@ -97,13 +97,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public boolean isConnected() {
-            return socket != null && socket.isConnected() && !socket.isClosed();
+            return socket != null && socket.isConnected();
         }
 
         @JavascriptInterface public void printRaster(String base64, int width, int height) {
             worker.execute(() -> {
                 try {
-                    if (socket == null || !socket.isConnected() || socket.isClosed())
+                    if (socket == null || !socket.isConnected())
                         throw new IllegalStateException("Printer is not connected");
                     if (width <= 0 || width % 8 != 0 || width > 576 || height <= 0 || height > 12000)
                         throw new IllegalArgumentException("Unsupported image dimensions");
