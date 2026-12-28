@@ -804,7 +804,7 @@ async function connectPrinter() {
     catStatusConfirmed = false;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
-    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/status check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No notifications or indications received on AE02, AE04, AE05, or AE3C.');
+    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/protocol check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No notifications or indications received on AE02, AE04, AE05, or AE3C.');
   } finally {
     btn.disabled = false;
   }
@@ -931,7 +931,7 @@ function waitForCatResponse(command, timeoutMs = 3500) {
       resolve,
       timer: setTimeout(() => {
         catStatusWaiters = catStatusWaiters.filter(w => w !== waiter);
-        reject(new Error('No response to printer status query (A3) within ' + timeoutMs + ' ms.'));
+        reject(new Error('No response to printer command 0x' + command.toString(16).toUpperCase() + ' within ' + timeoutMs + ' ms.'));
       }, timeoutMs),
     };
     catStatusWaiters.push(waiter);
@@ -941,21 +941,40 @@ function waitForCatResponse(command, timeoutMs = 3500) {
 async function catProbePrinter() {
   if (!catControl || !catNotify) throw new Error('TT-TPrint BLE channels are unavailable.');
   catNotificationBuffer = [];
-  // The documented GT01 startup sends A8 and A3 as one byte stream.
-  // A8 requests device information; A3 requests current printer state.
-  const infoAndStatus = new Uint8Array([...catFrame(0xA8, [0x00]), ...catFrame(0xA3, [0x00])]);
-  const statusPromise = waitForCatResponse(0xA3, 3500);
-  await catWriteBytes(infoAndStatus);
-  const response = await statusPromise;
-  console.log('TT-TPrint initial status response:', response.hex);
+
+  // Test A8 (device information) alone first. Do not send A3 or any
+  // print/setup commands unless the printer demonstrates that it speaks
+  // this framed protocol by answering A8.
   updateCatDiagnostic(
-    'A3 status response received. This confirms a protocol reply, not yet physical print readiness.',
-    'Latest raw notification:\n' + catLastNotification +
-    '\n\nA3 response frame:\n' + response.hex +
-    '\n\nA3 payload:\n' + catHex(response.payload)
+    'Listening for printer replies. Sending A8 device-information request only…',
+    'No response bytes received yet.'
   );
-  // Device setup identifier used by the documented GT01-family sequence.
-  await catSend(0xBB, [0x01]);
+  const infoPromise = waitForCatResponse(0xA8, 3500);
+  await catWriteBytes(catFrame(0xA8, [0x00]));
+  const infoResponse = await infoPromise;
+  updateCatDiagnostic(
+    'A8 device-information response received. The printer recognizes the framed protocol.',
+    'Latest raw notification:\\n' + catLastNotification +
+    '\\n\\nA8 response frame:\\n' + infoResponse.hex +
+    '\\n\\nA8 payload:\\n' + catHex(infoResponse.payload) +
+    '\\n\\nNo print data has been sent.'
+  );
+
+  // Only after A8 is positively acknowledged, test A3 independently.
+  const statusPromise = waitForCatResponse(0xA3, 3500);
+  updateCatDiagnostic(
+    'A8 was acknowledged. Now sending the separate A3 status request…',
+    'A8 response:\\n' + infoResponse.hex + '\\n\\nWaiting for A3…'
+  );
+  await catWriteBytes(catFrame(0xA3, [0x00]));
+  const statusResponse = await statusPromise;
+  updateCatDiagnostic(
+    'A3 status response received. Protocol replies are confirmed, but physical print readiness is not.',
+    'A8 response:\\n' + infoResponse.hex +
+    '\\n\\nA3 response:\\n' + statusResponse.hex +
+    '\\n\\nA3 payload:\\n' + catHex(statusResponse.payload) +
+    '\\n\\nNo print data has been sent.'
+  );
   catStatusConfirmed = true;
 }
 
