@@ -616,6 +616,8 @@ const WRITE_UUID = '0000ff02-0000-1000-8000-00805f9b34fb';
 const CAT_SERVICE_UUID = '0000ae30-0000-1000-8000-00805f9b34fb';
 const CAT_CONTROL_UUID = '0000ae01-0000-1000-8000-00805f9b34fb';
 const CAT_NOTIFY_UUID = '0000ae02-0000-1000-8000-00805f9b34fb';
+const CAT_INDICATE_UUID = '0000ae05-0000-1000-8000-00805f9b34fb';
+const CAT_ALT_SERVICE_UUID = '0000ae3a-0000-1000-8000-00805f9b34fb';
 const CAT_DATA_UUID = '0000ae03-0000-1000-8000-00805f9b34fb';
 const CAT_ADV_SERVICE = 0x00af30;
 const MAX_LINES_PER_BLOCK = 255;
@@ -641,6 +643,7 @@ let bleCharacteristic = null;
 let catControl = null;
 let catNotify = null;
 let catNotifyAlt = null;
+let catIndicate = null;
 let catNotifyServiceAlt = null;
 let catStatusConfirmed = false;
 let catNotificationBuffer = [];
@@ -714,7 +717,7 @@ function sleep(ms) {
 function onGattDisconnected() {
   printerState = 'disconnected';
   bleCharacteristic = null;
-  catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = null;
+  catControl = catNotify = catNotifyAlt = catNotifyServiceAlt = catIndicate = null;
   catStatusConfirmed = false;
   updatePrinterUI();
   showMessage('Printer disconnected');
@@ -739,7 +742,7 @@ async function connectPrinter() {
         { namePrefix: 'TT-TPrint' },
         { services: [CAT_ADV_SERVICE] },
       ],
-      optionalServices: [SERVICE_UUID, CAT_SERVICE_UUID],
+      optionalServices: [SERVICE_UUID, CAT_SERVICE_UUID, CAT_ALT_SERVICE_UUID],
     });
 
     if (!bleDevice._disconnectListenerAttached) {
@@ -755,7 +758,8 @@ async function connectPrinter() {
       catControl = await service.getCharacteristic(CAT_CONTROL_UUID);
       catNotify = await service.getCharacteristic(CAT_NOTIFY_UUID);
       catNotifyAlt = await service.getCharacteristic('0000ae04-0000-1000-8000-00805f9b34fb').catch(() => null);
-      const alternateService = await server.getPrimaryService('0000ae3a-0000-1000-8000-00805f9b34fb').catch(() => null);
+      catIndicate = await service.getCharacteristic(CAT_INDICATE_UUID).catch(() => null);
+      const alternateService = await server.getPrimaryService(CAT_ALT_SERVICE_UUID).catch(() => null);
       catNotifyServiceAlt = alternateService ? await alternateService.getCharacteristic('0000ae3c-0000-1000-8000-00805f9b34fb').catch(() => null) : null;
       if (!catControl.properties.writeWithoutResponse) {
         throw new Error('The TT-TPrint control characteristic does not support write-without-response.');
@@ -771,13 +775,17 @@ async function connectPrinter() {
         catNotifyServiceAlt.addEventListener('characteristicvaluechanged', onCatNotification);
         await catNotifyServiceAlt.startNotifications();
       }
+      if (catIndicate && catIndicate.properties.indicate) {
+        catIndicate.addEventListener('characteristicvaluechanged', onCatNotification);
+        await catIndicate.startNotifications();
+      }
       bleCharacteristic = null;
       catStatusConfirmed = false;
       catNotificationCount = 0;
       catLastNotification = '';
       catNotificationBuffer = [];
       updateCatDiagnostic(
-        'Listening on: ' + [catNotify, catNotifyAlt, catNotifyServiceAlt].filter(Boolean).map(c => c.uuid.toUpperCase()).join(', ') + '. Sending startup/status query…'
+        'Listening on: ' + [catNotify, catNotifyAlt, catNotifyServiceAlt, catIndicate].filter(Boolean).map(c => c.uuid.toUpperCase()).join(', ') + '. Sending startup/status query…'
       );
       await catProbePrinter();
     } else {
@@ -796,7 +804,7 @@ async function connectPrinter() {
     catStatusConfirmed = false;
     updatePrinterUI();
     showMessage('Connection failed: ' + e.message);
-    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/status check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No notifications received on AE02, AE04, or AE3C.');
+    if (activeProtocol === 'cat') updateCatDiagnostic('Connection/status check failed: ' + e.message, catNotificationCount ? 'Last raw AE02 notification:\n' + catLastNotification : 'No notifications or indications received on AE02, AE04, AE05, or AE3C.');
   } finally {
     btn.disabled = false;
   }
