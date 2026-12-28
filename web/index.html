@@ -1107,6 +1107,24 @@ async function printCatRows(packedBytes) {
   return await completionPromise;
 }
 
+async function fetchScryfallPrintFaces(card) {
+  const response = await fetch('https://api.scryfall.com/cards/named?exact=' + encodeURIComponent(card.n));
+  if (!response.ok) throw new Error('Could not load card details from Scryfall.');
+  const data = await response.json();
+  const faces = (data.card_faces && data.card_faces.length > 1) ? data.card_faces : [data];
+  return faces.map(face => ({
+    ...card,
+    n: face.name || card.n,
+    t: face.type_line || card.t,
+    p: face.power || '',
+    h: face.toughness || '',
+    x: face.oracle_text || '',
+    m: face.mana_cost || '',
+    artUrl: (face.image_uris && face.image_uris.art_crop) ||
+      (data.image_uris && data.image_uris.art_crop) || null
+  }));
+}
+
 async function printCard() {
   if (!currentCard || (activeProtocol === 'android' ? !isAndroidNative : (activeProtocol === 'cat' ? (!catControl || !catStatusConfirmed) : !bleCharacteristic))) return;
   if (printerState !== 'ready') return;
@@ -1117,6 +1135,32 @@ async function printCard() {
   showMessage('Printing...');
 
   try {
+    if (activeProtocol === 'android') {
+      const faces = await fetchScryfallPrintFaces(currentCard);
+      for (let faceIndex = 0; faceIndex < faces.length; faceIndex++) {
+        const face = faces[faceIndex];
+        let artImg = null;
+        if (document.getElementById('printArt').checked) {
+          try {
+            const artUrl = face.artUrl || scryfallImageUrl(face.n, 'art_crop');
+            const artResp = await fetch(artUrl);
+            if (!artResp.ok) throw new Error('Art image unavailable');
+            artImg = await createImageBitmap(await artResp.blob());
+          } catch (e) {
+            console.warn('Failed to fetch art:', e);
+          }
+        }
+        const faceCanvas = prepareForPrinter(renderCardToCanvas(face, artImg), activePrintWidth);
+        await printAndroidRaster(faceCanvas);
+        if (faceIndex < faces.length - 1) {
+          showMessage('Front printed. Preparing back...');
+          await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+      }
+      showMessage(faces.length > 1 ? 'Printed both sides of ' + currentCard.n + '.' : 'Printed ' + currentCard.n + '.');
+      return;
+    }
+
     let artImg = null;
     if (document.getElementById('printArt').checked) {
       try {
@@ -1130,10 +1174,6 @@ async function printCard() {
 
     const rendered = renderCardToCanvas(currentCard, artImg);
     const canvas = prepareForPrinter(rendered, activePrintWidth);
-    if (activeProtocol === 'android') {
-      await printAndroidRaster(canvas);
-      return;
-    }
     if (activeProtocol === 'cat') {
       const catPacked = canvasToPackedBytes(canvas, false);
       if (!catStatusConfirmed) throw new Error('Printer status has not been confirmed. Reconnect before printing.');
