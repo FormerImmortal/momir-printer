@@ -999,11 +999,11 @@ async function printCatRows(packedBytes) {
   const lineCount = packedBytes.length / rowBytes;
   if (lineCount > 65535) throw new Error('Card image is too tall to print.');
 
-  // Momir's canvas encoder uses black=1 and MSB-left. The captured iBleem
-  // raster is bit-reversed and polarity-inverted relative to that encoding.
+  // Momir's canvas encoder uses black=1 and MSB-left. The printer expects
+  // the same pixel polarity with bits reversed within each byte.
   const raster = new Uint8Array(packedBytes.length);
   for (let i = 0; i < packedBytes.length; i++) {
-    raster[i] = reverseBits((~packedBytes[i]) & 0xff);
+    raster[i] = reverseBits(packedBytes[i]);
   }
 
   const requestPayload = [lineCount & 0xff, (lineCount >> 8) & 0xff, 0x30, 0x00];
