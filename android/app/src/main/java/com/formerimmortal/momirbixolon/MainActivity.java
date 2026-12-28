@@ -14,6 +14,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Set;
@@ -49,6 +51,18 @@ public class MainActivity extends Activity {
     }
 
     private class PrinterBridge {
+        @JavascriptInterface public String getCardDatabase() {
+            try (InputStream in = getAssets().open("www/creatures.json");
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                return out.toString("UTF-8");
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
         @JavascriptInterface public String getPairedPrinters() {
             try {
                 BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
