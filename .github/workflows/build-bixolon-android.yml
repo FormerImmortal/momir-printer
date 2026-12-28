@@ -6,12 +6,14 @@ on:
       - feature/bixolon-android-companion
     paths:
       - 'android/**'
+      - 'web/**'
       - '.github/workflows/build-bixolon-android.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'android/**'
+      - 'web/**'
       - '.github/workflows/build-bixolon-android.yml'
   workflow_dispatch:
 
@@ -36,7 +38,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Package Momir web app into Android assets\n        run: |\n          mkdir -p android/app/src/main/assets/www\n          cp -R web/. android/app/src/main/assets/www/\n\n      - name: Build debug APK
+      - name: Package Momir web app into Android assets
+        run: |
+          mkdir -p android/app/src/main/assets/www
+          cp -R web/. android/app/src/main/assets/www/
+
+      - name: Build debug APK
         run: gradle -p android assembleDebug
 
       - name: Upload debug APK
