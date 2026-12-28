@@ -251,8 +251,15 @@ let creaturesDB = null;
 
 async function loadCreatures() {
   try {
-    const resp = await fetch('creatures.json');
-    creaturesDB = await resp.json();
+    if (window.AndroidPrinter && typeof AndroidPrinter.getCardDatabase === 'function') {
+      // Android's local WebView cannot reliably fetch sibling file:// assets.
+      // Read the bundled database through the native bridge instead.
+      creaturesDB = JSON.parse(AndroidPrinter.getCardDatabase());
+    } else {
+      const resp = await fetch('creatures.json');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      creaturesDB = await resp.json();
+    }
     document.getElementById('loading').style.display = 'none';
     const total = Object.values(creaturesDB).reduce((s, arr) => s + arr.length, 0);
     console.log(`Loaded ${total} creatures`);
