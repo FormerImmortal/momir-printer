@@ -1016,7 +1016,7 @@ async function printCatRows(packedBytes) {
 
   // iBleem used 480-byte AE03 writes, paced about 40 ms apart. Try that
   // high-MTU path first; if the browser's negotiated MTU is smaller, retry
-  // with the safe 20-byte BLE payload size instead.
+  // with the safe 20-byte default-ATT payload size instead.
   let chunkSize = 480;
   let pacingMs = 40;
   let offset = 0;
