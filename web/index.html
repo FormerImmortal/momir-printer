@@ -1014,15 +1014,31 @@ async function printCatRows(packedBytes) {
     throw new Error('Printer rejected the print request: ' + catHex(requestResponse.payload));
   }
 
-  // iBleem used 480-byte AE03 writes, paced about 40 ms apart. Each block
-  // contains ten 384-dot rows; the final block may be shorter.
-  const chunkSize = 480;
-  for (let offset = 0; offset < raster.length; offset += chunkSize) {
+  // iBleem used 480-byte AE03 writes, paced about 40 ms apart. Try that
+  // high-MTU path first; if the browser's negotiated MTU is smaller, retry
+  // with the safe 20-byte BLE payload size instead.
+  let chunkSize = 480;
+  let pacingMs = 40;
+  let offset = 0;
+  const firstChunk = raster.slice(0, Math.min(chunkSize, raster.length));
+  try {
+    await catData.writeValueWithoutResponse(firstChunk);
+    offset = firstChunk.length;
+  } catch (largeWriteError) {
+    chunkSize = 20;
+    pacingMs = 12;
+    updateCatDiagnostic(
+      'Browser BLE MTU is smaller than iBleem’s; switching to 20-byte image writes.',
+      'The initial 480-byte AE03 write was rejected: ' + largeWriteError.message
+    );
+  }
+  while (offset < raster.length) {
     const chunk = raster.slice(offset, Math.min(offset + chunkSize, raster.length));
     await catData.writeValueWithoutResponse(chunk);
-    const rowsSent = Math.min(lineCount, Math.floor((offset + chunk.length) / rowBytes));
+    offset += chunk.length;
+    const rowsSent = Math.min(lineCount, Math.floor(offset / rowBytes));
     showMessage('Sending card to TT-TPrint… ' + rowsSent + '/' + lineCount + ' lines');
-    await sleep(40);
+    await sleep(pacingMs);
   }
 
   // Register before flushing so a fast completion event cannot be missed.
