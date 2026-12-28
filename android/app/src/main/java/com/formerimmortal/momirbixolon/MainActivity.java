@@ -112,12 +112,12 @@ public class MainActivity extends Activity {
                         (byte)(height & 0xff), (byte)((height >> 8) & 0xff)});
                     // Stream raster data in small paced blocks. Sending the full
                     // bitmap in one write can overrun some printer Bluetooth buffers.
-                    final int chunkSize = 128;
+                    final int chunkSize = 1024;
                     for (int offset = 0; offset < raster.length; offset += chunkSize) {
                         int count = Math.min(chunkSize, raster.length - offset);
                         out.write(raster, offset, count);
                         out.flush();
-                        try { Thread.sleep(10); } catch (InterruptedException interrupted) {
+                        try { Thread.sleep(2); } catch (InterruptedException interrupted) {
                             Thread.currentThread().interrupt();
                             throw new IllegalStateException("Print interrupted");
                         }
