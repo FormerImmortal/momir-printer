@@ -110,7 +110,18 @@ public class MainActivity extends Activity {
                     out.write(new byte[]{0x1D, 0x76, 0x30, 0x00,
                         (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
                         (byte)(height & 0xff), (byte)((height >> 8) & 0xff)});
-                    out.write(raster);
+                    // Stream raster data in small paced blocks. Sending the full
+                    // bitmap in one write can overrun some printer Bluetooth buffers.
+                    final int chunkSize = 128;
+                    for (int offset = 0; offset < raster.length; offset += chunkSize) {
+                        int count = Math.min(chunkSize, raster.length - offset);
+                        out.write(raster, offset, count);
+                        out.flush();
+                        try { Thread.sleep(10); } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("Print interrupted");
+                        }
+                    }
                     out.write(new byte[]{0x1B, 0x64, 0x04});
                     out.flush();
                     js("onAndroidPrintComplete(true, 'Printed: card sent to BIXOLON.');");
