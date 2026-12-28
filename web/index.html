@@ -438,7 +438,8 @@ function measureTextLines(ctx, text, maxWidth) {
 
 function renderCardToCanvas(card, artImg) {
   const RENDER_WIDTH = 576; // always render at this readable size
-  const RENDER_CONTENT = RENDER_WIDTH - PADDING * 2;
+  const RULES_PADDING = 24; // extra clearance for the BIXOLON's printable edge
+  const RENDER_CONTENT = RENDER_WIDTH - RULES_PADDING * 2;
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
 
@@ -536,7 +537,7 @@ function renderCardToCanvas(card, artImg) {
   if (rulesLines.length > 0 && card.x) {
     ctx.font = textFont;
     for (const line of rulesLines) {
-      ctx.fillText(line, PADDING, y + 24);
+      ctx.fillText(line, RULES_PADDING, y + 24);
       y += 24 + 4;
     }
     y += 6;
@@ -549,7 +550,7 @@ function renderCardToCanvas(card, artImg) {
     ctx.font = ptFont;
     const ptStr = `${card.p} / ${card.h}`;
     const ptW = ctx.measureText(ptStr).width;
-    ctx.fillText(ptStr, RENDER_WIDTH - PADDING - ptW, y + 34);
+    ctx.fillText(ptStr, RENDER_WIDTH - RULES_PADDING - ptW, y + 34);
   }
 
   return canvas;
