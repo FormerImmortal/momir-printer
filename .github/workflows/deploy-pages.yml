@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/tt-tprint]
     paths: [web/**]
   workflow_dispatch:
 
