@@ -420,7 +420,7 @@ function onAndroidPrintComplete(ok, message, connected) {
   if (androidPrintResolver) {
     const resolve = androidPrintResolver;
     androidPrintResolver = null;
-    resolve(ok);
+    resolve(ok, message);
   }
 }
 function printAndroidRaster(canvas) {
@@ -429,7 +429,7 @@ function printAndroidRaster(canvas) {
       reject(new Error('Printer is not connected. Please reconnect.'));
       return;
     }
-    androidPrintResolver = resolve;
+    androidPrintResolver = (ok, message) => ok ? resolve() : reject(new Error(message || 'Printer failed to print.'));
     try {
       const packed = canvasToPackedBytes(canvas, false);
       let binary = '';
