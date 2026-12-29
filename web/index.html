@@ -461,19 +461,26 @@ function measureTextLines(ctx, text, maxWidth) {
 }
 
 function renderCardToCanvas(card, artImg) {
-  const RENDER_WIDTH = 576; // always render at this readable size
-  const RULES_PADDING = 48; // consistent 48px safe margin for all text
-  const RENDER_CONTENT = RENDER_WIDTH - RULES_PADDING * 2;
+  const RENDER_WIDTH = 576; // preserve the proven artwork width
+  const TEXT_PADDING = 64; // wider safe area for the printer's text edges
+  const TEXT_CONTENT = RENDER_WIDTH - TEXT_PADDING * 2;
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
 
   const nameFont = 'bold 36px sans-serif';
+  const manaFont = 'bold 36px sans-serif';
   const typeFont = '26px sans-serif';
   const textFont = '24px sans-serif';
   const ptFont = 'bold 34px sans-serif';
+  const HEADER_LINE_HEIGHT = 44;
 
+  // Keep the complete card name. Put the mana cost on its own line so
+  // neither field has to steal horizontal space from the other.
   mctx.font = nameFont;
-  const nameH = 36 + 8;
+  const nameLines = measureTextLines(mctx, card.n || '', TEXT_CONTENT);
+  const mana = card.m || '';
+  const headerLines = nameLines.length + (mana ? 1 : 0);
+  const headerH = Math.max(1, headerLines) * HEADER_LINE_HEIGHT;
 
   let artH = 0;
   if (artImg) {
@@ -482,32 +489,26 @@ function renderCardToCanvas(card, artImg) {
   }
 
   mctx.font = typeFont;
-  const typeH = 26 + 6;
+  const typeLines = measureTextLines(mctx, card.t || '', TEXT_CONTENT);
+  const typeH = typeLines.length * 32;
 
   mctx.font = textFont;
-  let rulesH = 0;
-  let rulesLines = [];
+  const rulesLines = [];
   if (card.x) {
-    const paragraphs = card.x.split('\n');
+    const paragraphs = card.x.split('\\n');
     for (const para of paragraphs) {
-      rulesLines.push(...measureTextLines(mctx, para, RENDER_CONTENT));
+      rulesLines.push(...measureTextLines(mctx, para, TEXT_CONTENT));
     }
-    rulesH = (24 + 4) * rulesLines.length + 6 + 1 + 6;
   }
+  const rulesH = rulesLines.length ? (28 * rulesLines.length) + 13 : 0;
 
-  // Reserve generous bottom clearance so the P/T baseline and descenders
-  // cannot be clipped by the printer's printable edge.
-  let ptH = 0;
-  if (card.p && card.h) {
-    ptH = 56;
-  }
-
-  const totalHeight = nameH + 1 + 6
+  const ptH = (card.p && card.h) ? 64 : 0;
+  const totalHeight = headerH + 1 + 6
     + (artH ? artH + 6 + 1 + 6 : 0)
     + typeH + 1 + 6
     + rulesH
     + ptH
-    + 4;
+    + 8;
 
   const canvas = document.createElement('canvas');
   canvas.width = RENDER_WIDTH;
@@ -520,63 +521,59 @@ function renderCardToCanvas(card, artImg) {
 
   let y = 0;
 
-  // Name + mana cost
+  // Full card name, followed by a separately right-aligned mana-cost line.
   ctx.font = nameFont;
-  const mana = card.m || '';
+  nameLines.forEach((line, index) => {
+    ctx.fillText(line, TEXT_PADDING, y + 36 + index * HEADER_LINE_HEIGHT);
+  });
   if (mana) {
+    ctx.font = manaFont;
     const manaW = ctx.measureText(mana).width;
-    ctx.fillText(mana, RENDER_WIDTH - RULES_PADDING - manaW, y + 36);
-    const maxNameW = RENDER_CONTENT - manaW - 12;
-    let displayName = card.n;
-    while (ctx.measureText(displayName).width > maxNameW && displayName.length > 1) {
-      displayName = displayName.slice(0, -1);
-    }
-    ctx.fillText(displayName, PADDING, y + 36);
-  } else {
-    ctx.fillText(card.n, PADDING, y + 36);
+    ctx.fillText(mana, RENDER_WIDTH - TEXT_PADDING - manaW,
+      y + nameLines.length * HEADER_LINE_HEIGHT + 36);
   }
-  y += nameH;
+  y += headerH;
 
-  // Rule
-  ctx.fillRect(PADDING, y, RENDER_CONTENT, 1);
+  ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
   y += 1 + 6;
 
-  // Art
+  // Artwork remains full-width and unchanged.
   if (artImg) {
     const ratio = artImg.height / artImg.width;
     const ah = Math.round(RENDER_WIDTH * ratio);
     ctx.drawImage(artImg, 0, y, RENDER_WIDTH, ah);
     y += ah + 6;
-    ctx.fillRect(PADDING, y, RENDER_CONTENT, 1);
+    ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
     y += 1 + 6;
   }
 
-  // Type line
+  // Wrap the type line inside the same safe text area.
   ctx.font = typeFont;
-  ctx.fillText(card.t, PADDING, y + 26);
+  typeLines.forEach((line, index) => {
+    ctx.fillText(line, TEXT_PADDING, y + 26 + index * 32);
+  });
   y += typeH;
 
-  ctx.fillRect(PADDING, y, RENDER_CONTENT, 1);
+  ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
   y += 1 + 6;
 
-  // Rules text
-  if (rulesLines.length > 0 && card.x) {
+  if (rulesLines.length) {
     ctx.font = textFont;
     for (const line of rulesLines) {
-      ctx.fillText(line, RULES_PADDING, y + 24);
-      y += 24 + 4;
+      ctx.fillText(line, TEXT_PADDING, y + 24);
+      y += 28;
     }
     y += 6;
-    ctx.fillRect(PADDING, y, RENDER_CONTENT, 1);
+    ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
     y += 1 + 6;
   }
 
-  // P/T
+  // Keep power/toughness comfortably inside the right edge.
   if (card.p && card.h) {
     ctx.font = ptFont;
     const ptStr = `${card.p} / ${card.h}`;
     const ptW = ctx.measureText(ptStr).width;
-    ctx.fillText(ptStr, RENDER_WIDTH - RULES_PADDING - ptW, y + 42);
+    ctx.fillText(ptStr, RENDER_WIDTH - TEXT_PADDING - ptW, y + 42);
   }
 
   return canvas;
