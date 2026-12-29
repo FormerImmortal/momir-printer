@@ -118,13 +118,13 @@ public class MainActivity extends Activity {
                         (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
                         (byte)(height & 0xff), (byte)((height >> 8) & 0xff)};
                     out.write(header);
-                    final int chunkSize = 1024; // retain manageable Bluetooth writes
+                    final int chunkSize = 256; // smaller bursts leave more room for printer-side raster processing
                     for (int offset = 0; offset < raster.length; offset += chunkSize) {
                         int count = Math.min(chunkSize, raster.length - offset);
                         out.write(raster, offset, count);
                         out.flush();
                         if (offset + count < raster.length) {
-                            try { Thread.sleep(16); } catch (InterruptedException interrupted) {
+                            try { Thread.sleep(32); } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                                 throw new IllegalStateException("Print interrupted");
                             }
