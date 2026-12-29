@@ -462,8 +462,9 @@ function measureTextLines(ctx, text, maxWidth) {
 
 function renderCardToCanvas(card, artImg) {
   const RENDER_WIDTH = 576; // preserve the proven artwork width
-  const TEXT_PADDING = 64; // wider safe area for the printer's text edges
-  const TEXT_CONTENT = RENDER_WIDTH - TEXT_PADDING * 2;
+  const LEFT_LEFT_TEXT_PADDING = 24; // restore the original compact left alignment
+  const RIGHT_LEFT_TEXT_PADDING = 64; // retain the proven right-edge safety buffer
+  const TEXT_CONTENT = RENDER_WIDTH - LEFT_LEFT_TEXT_PADDING - RIGHT_LEFT_TEXT_PADDING;
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
 
@@ -524,17 +525,17 @@ function renderCardToCanvas(card, artImg) {
   // Full card name, followed by a separately right-aligned mana-cost line.
   ctx.font = nameFont;
   nameLines.forEach((line, index) => {
-    ctx.fillText(line, TEXT_PADDING, y + 36 + index * HEADER_LINE_HEIGHT);
+    ctx.fillText(line, LEFT_TEXT_PADDING, y + 36 + index * HEADER_LINE_HEIGHT);
   });
   if (mana) {
     ctx.font = manaFont;
     const manaW = ctx.measureText(mana).width;
-    ctx.fillText(mana, RENDER_WIDTH - TEXT_PADDING - manaW,
+    ctx.fillText(mana, RENDER_WIDTH - RIGHT_TEXT_PADDING - manaW,
       y + nameLines.length * HEADER_LINE_HEIGHT + 36);
   }
   y += headerH;
 
-  ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
+  ctx.fillRect(LEFT_TEXT_PADDING, y, TEXT_CONTENT, 1);
   y += 1 + 6;
 
   // Artwork remains full-width and unchanged.
@@ -543,28 +544,28 @@ function renderCardToCanvas(card, artImg) {
     const ah = Math.round(RENDER_WIDTH * ratio);
     ctx.drawImage(artImg, 0, y, RENDER_WIDTH, ah);
     y += ah + 6;
-    ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
+    ctx.fillRect(LEFT_TEXT_PADDING, y, TEXT_CONTENT, 1);
     y += 1 + 6;
   }
 
   // Wrap the type line inside the same safe text area.
   ctx.font = typeFont;
   typeLines.forEach((line, index) => {
-    ctx.fillText(line, TEXT_PADDING, y + 26 + index * 32);
+    ctx.fillText(line, LEFT_TEXT_PADDING, y + 26 + index * 32);
   });
   y += typeH;
 
-  ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
+  ctx.fillRect(LEFT_TEXT_PADDING, y, TEXT_CONTENT, 1);
   y += 1 + 6;
 
   if (rulesLines.length) {
     ctx.font = textFont;
     for (const line of rulesLines) {
-      ctx.fillText(line, TEXT_PADDING, y + 24);
+      ctx.fillText(line, LEFT_TEXT_PADDING, y + 24);
       y += 28;
     }
     y += 6;
-    ctx.fillRect(TEXT_PADDING, y, TEXT_CONTENT, 1);
+    ctx.fillRect(LEFT_TEXT_PADDING, y, TEXT_CONTENT, 1);
     y += 1 + 6;
   }
 
@@ -573,7 +574,7 @@ function renderCardToCanvas(card, artImg) {
     ctx.font = ptFont;
     const ptStr = `${card.p} / ${card.h}`;
     const ptW = ctx.measureText(ptStr).width;
-    ctx.fillText(ptStr, RENDER_WIDTH - TEXT_PADDING - ptW, y + 42);
+    ctx.fillText(ptStr, RENDER_WIDTH - RIGHT_TEXT_PADDING - ptW, y + 42);
   }
 
   return canvas;
