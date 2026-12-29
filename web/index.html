@@ -462,9 +462,9 @@ function measureTextLines(ctx, text, maxWidth) {
 
 function renderCardToCanvas(card, artImg) {
   const RENDER_WIDTH = 576; // preserve the proven artwork width
-  const LEFT_LEFT_TEXT_PADDING = 24; // restore the original compact left alignment
-  const RIGHT_LEFT_TEXT_PADDING = 64; // retain the proven right-edge safety buffer
-  const TEXT_CONTENT = RENDER_WIDTH - LEFT_LEFT_TEXT_PADDING - RIGHT_LEFT_TEXT_PADDING;
+  const LEFT_TEXT_PADDING = 24; // restore the original compact left alignment
+  const RIGHT_TEXT_PADDING = 64; // retain the proven right-edge safety buffer
+  const TEXT_CONTENT = RENDER_WIDTH - LEFT_TEXT_PADDING - RIGHT_TEXT_PADDING;
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
 
