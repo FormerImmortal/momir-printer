@@ -112,19 +112,38 @@ public class MainActivity extends Activity {
                     if (raster.length != rowBytes * height) throw new IllegalArgumentException("Image data length mismatch");
 
                     OutputStream out = socket.getOutputStream();
-                    // Keep the complete image inside one raster command. Separate
-                    // raster bands created seams and unreliable receive-buffer timing.
-                    byte[] header = new byte[]{0x1B, 0x40, 0x1D, 0x76, 0x30, 0x00,
-                        (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
-                        (byte)(height & 0xff), (byte)((height >> 8) & 0xff)};
-                    out.write(header);
-                    final int chunkSize = 256; // smaller bursts leave more room for printer-side raster processing
-                    for (int offset = 0; offset < raster.length; offset += chunkSize) {
-                        int count = Math.min(chunkSize, raster.length - offset);
-                        out.write(raster, offset, count);
-                        out.flush();
-                        if (offset + count < raster.length) {
-                            try { Thread.sleep(32); } catch (InterruptedException interrupted) {
+                    // GS v 0 accepts at most 4095 raster rows per command.
+                    // Send tall images as adjacent bands; each command advances
+                    // the print position by its own height.
+                    final int maxBandRows = 2048;
+                    final int chunkSize = 256;
+                    out.write(new byte[]{0x1B, 0x40});
+                    int bands = (height + maxBandRows - 1) / maxBandRows;
+                    for (int band = 0; band < bands; band++) {
+                        int startRow = band * maxBandRows;
+                        int bandRows = Math.min(maxBandRows, height - startRow);
+                        byte[] header = new byte[]{0x1D, 0x76, 0x30, 0x00,
+                            (byte)(rowBytes & 0xff), (byte)((rowBytes >> 8) & 0xff),
+                            (byte)(bandRows & 0xff), (byte)((bandRows >> 8) & 0xff)};
+                        out.write(header);
+                        int offset = startRow * rowBytes;
+                        int bandLength = bandRows * rowBytes;
+                        int bandEnd = offset + bandLength;
+                        for (int pos = offset; pos < bandEnd; pos += chunkSize) {
+                            int count = Math.min(chunkSize, bandEnd - pos);
+                            out.write(raster, pos, count);
+                            out.flush();
+                            if (pos + count < bandEnd) {
+                                try { Thread.sleep(32); } catch (InterruptedException interrupted) {
+                                    Thread.currentThread().interrupt();
+                                    throw new IllegalStateException("Print interrupted");
+                                }
+                            }
+                        }
+                        // Allow the printer to finish the current raster command
+                        // before the next command (required in standard mode).
+                        if (band + 1 < bands) {
+                            try { Thread.sleep(500); } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                                 throw new IllegalStateException("Print interrupted");
                             }
