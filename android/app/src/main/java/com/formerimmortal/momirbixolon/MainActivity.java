@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
                     // Send tall images as adjacent bands; each command advances
                     // the print position by its own height.
                     final int maxBandRows = 2048;
-                    final int chunkSize = 256;
+                    final int chunkSize = 1024;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
                     for (int band = 0; band < bands; band++) {
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
                             out.write(raster, pos, count);
                             out.flush();
                             if (pos + count < bandEnd) {
-                                try { Thread.sleep(32); } catch (InterruptedException interrupted) {
+                                try { Thread.sleep(10); } catch (InterruptedException interrupted) {
                                     Thread.currentThread().interrupt();
                                     throw new IllegalStateException("Print interrupted");
                                 }
@@ -151,10 +151,15 @@ public class MainActivity extends Activity {
                     }
                     out.write(new byte[]{0x1B, 0x64, 0x04});
                     out.flush();
-                    js("onAndroidPrintComplete(true, 'Data sent: " + width + "x" + height + " px, " + raster.length + " bytes. No printer status query was sent.');");
+                    js("onAndroidPrintComplete(true, 'Transfer finished: " + width + "x" + height + " px, " + raster.length + " bytes. The printer does not confirm physical completion.');");
                 } catch (Exception e) {
-                    boolean connected = socket != null && socket.isConnected();
-                    js("onAndroidPrintComplete(false, '" + escape(e.getMessage()) + "', " + connected + ");");
+                    String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    // Discard a failed SPP socket; isConnected() can remain true
+                    // even when the output pipe is no longer usable.
+                    BluetoothSocket failed = socket;
+                    socket = null;
+                    if (failed != null) try { failed.close(); } catch (Exception ignored) {}
+                    js("onAndroidPrintComplete(false, 'Transfer failed; connection reset. " + escape(reason) + " Please reconnect before printing again.', false);");
                 }
             });
         }
