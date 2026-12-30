@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
                     // Send tall images as adjacent bands; each command advances
                     // the print position by its own height.
                     final int maxBandRows = 2048;
-                    final int chunkSize = 1024;
+                    final int chunkSize = 256;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
                     for (int band = 0; band < bands; band++) {
@@ -133,8 +133,12 @@ public class MainActivity extends Activity {
                             int count = Math.min(chunkSize, bandEnd - pos);
                             out.write(raster, pos, count);
                             out.flush();
+                            int sent = pos + count;
+                            if (sent % 4096 < chunkSize || sent == raster.length) {
+                                js("onAndroidPrintProgress(" + sent + ", " + raster.length + ");");
+                            }
                             if (pos + count < bandEnd) {
-                                try { Thread.sleep(10); } catch (InterruptedException interrupted) {
+                                try { Thread.sleep(80); } catch (InterruptedException interrupted) {
                                     Thread.currentThread().interrupt();
                                     throw new IllegalStateException("Print interrupted");
                                 }
