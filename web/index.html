@@ -413,7 +413,7 @@ function onAndroidPrinterConnected(ok, message) {
 
 let androidPrintResolver = null;
 function onAndroidPrintComplete(ok, message, connected) {
-  printerState = (ok || connected || (window.AndroidPrinter && window.AndroidPrinter.isConnected())) ? 'ready' : 'disconnected';
+  printerState = ok ? 'ready' : (connected ? 'ready' : 'disconnected');
   updatePrinterUI();
   document.getElementById('printBtn').disabled = (printerState !== 'ready');
   showMessage(message || (ok ? 'Card printed.' : 'Printing failed.'));
