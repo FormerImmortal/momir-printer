@@ -411,6 +411,11 @@ function onAndroidPrinterConnected(ok, message) {
   showMessage(message || (ok ? 'Connected to BIXOLON printer.' : 'Could not connect to printer.'));
 }
 
+function onAndroidPrintProgress(sent, total) {
+  const percent = Math.min(100, Math.floor((sent / total) * 100));
+  showMessage('Sending print data: ' + percent + '% (' + sent + ' / ' + total + ' bytes). This does not confirm paper output.');
+}
+
 let androidPrintResolver = null;
 function onAndroidPrintComplete(ok, message, connected) {
   printerState = ok ? 'ready' : (connected ? 'ready' : 'disconnected');
