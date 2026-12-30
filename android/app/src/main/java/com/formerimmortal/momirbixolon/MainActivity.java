@@ -149,29 +149,9 @@ public class MainActivity extends Activity {
                             }
                         }
                     }
-                    // Ask once for the printer's real-time off-line status after
-                    // the raster payload. This is diagnostic only; it does not
-                    // interrupt or pace the image transfer.
-                    String printerStatus = "not returned";
-                    try {
-                        out.write(new byte[]{0x10, 0x04, 0x02}); // DLE EOT 2
-                        out.flush();
-                        InputStream statusIn = socket.getInputStream();
-                        long deadline = System.currentTimeMillis() + 1000;
-                        while (statusIn.available() == 0 && System.currentTimeMillis() < deadline) {
-                            Thread.sleep(25);
-                        }
-                        if (statusIn.available() > 0) {
-                            int status = statusIn.read();
-                            printerStatus = String.format("0x%02X (offline=%s, stopped=%s, error=%s)",
-                                status, (status & 0x08) != 0, (status & 0x20) != 0, (status & 0x40) != 0);
-                        }
-                    } catch (Exception statusError) {
-                        printerStatus = "query failed";
-                    }
                     out.write(new byte[]{0x1B, 0x64, 0x04});
                     out.flush();
-                    js("onAndroidPrintComplete(true, 'Data sent: " + width + "x" + height + " px, " + raster.length + " bytes. Printer status: " + printerStatus.replace("'", "") + "');");
+                    js("onAndroidPrintComplete(true, 'Data sent: " + width + "x" + height + " px, " + raster.length + " bytes. No printer status query was sent.');");
                 } catch (Exception e) {
                     boolean connected = socket != null && socket.isConnected();
                     js("onAndroidPrintComplete(false, '" + escape(e.getMessage()) + "', " + connected + ");");
