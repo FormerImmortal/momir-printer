@@ -57,3 +57,5 @@ jobs:
 # Trigger build for the maximum-height raster command test.
 
 # build trigger
+
+# Rebuild after removing artificial raster pauses.
