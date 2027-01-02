@@ -118,7 +118,9 @@ public class MainActivity extends Activity {
                     // legal band so normal card images fit in one command;
                     // this avoids sending a second raster header while the
                     // printer may still be processing the first band.
-                    final int maxBandRows = 4095;
+                    // Keep each raster command below the printer's 4 KB receive-buffer size.
+                    // At 72 bytes per row, 48 rows = 3456 bytes of image data.
+                    final int maxBandRows = 48;
                     final int chunkSize = 256;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
@@ -152,7 +154,7 @@ public class MainActivity extends Activity {
                         // Allow the printer to finish the current raster command
                         // before the next command (required in standard mode).
                         if (band + 1 < bands) {
-                            try { Thread.sleep(500); } catch (InterruptedException interrupted) {
+                            try { Thread.sleep(150); } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                                 throw new IllegalStateException("Print interrupted");
                             }
