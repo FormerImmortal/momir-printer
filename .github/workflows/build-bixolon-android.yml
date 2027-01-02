@@ -1,4 +1,5 @@
 name: Build BIXOLON Android prototype
+# Rebuild trigger: package the latest development-branch Android and web assets.
 
 on:
   push:
