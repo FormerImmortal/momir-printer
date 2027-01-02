@@ -53,3 +53,5 @@ jobs:
           name: momir-bixolon-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+# Trigger build for the maximum-height raster command test.
