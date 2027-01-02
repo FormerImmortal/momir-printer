@@ -112,6 +112,8 @@ public class MainActivity extends Activity {
                     if (raster.length != rowBytes * height) throw new IllegalArgumentException("Image data length mismatch");
 
                     OutputStream out = socket.getOutputStream();
+                    // Notify the WebView immediately so the persistent progress panel appears.
+                    js("onAndroidPrintProgress(0, " + raster.length + ");");
                     // GS v 0 accepts at most 4095 raster rows per command.
                     // Send tall images as adjacent bands; each command advances
                     // the print position by its own height.
@@ -119,6 +121,7 @@ public class MainActivity extends Activity {
                     final int chunkSize = 256;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
+                    int lastReported = 0;
                     for (int band = 0; band < bands; band++) {
                         int startRow = band * maxBandRows;
                         int bandRows = Math.min(maxBandRows, height - startRow);
@@ -134,7 +137,8 @@ public class MainActivity extends Activity {
                             out.write(raster, pos, count);
                             out.flush();
                             int sent = pos + count;
-                            if (sent % 4096 < chunkSize || sent == raster.length) {
+                            if (sent - lastReported >= 16384 || sent == raster.length) {
+                                lastReported = sent;
                                 js("onAndroidPrintProgress(" + sent + ", " + raster.length + ");");
                             }
                             if (pos + count < bandEnd) {
