@@ -114,14 +114,12 @@ public class MainActivity extends Activity {
                     OutputStream out = socket.getOutputStream();
                     // Notify the WebView immediately so the persistent progress panel appears.
                     js("onAndroidPrintProgress(0, " + raster.length + ");");
-                    // GS v 0 accepts up to 4095 raster rows per command. Use the largest
-                    // legal band so normal card images fit in one command;
-                    // this avoids sending a second raster header while the
-                    // printer may still be processing the first band.
-                    // Keep each raster command below the printer's 4 KB receive-buffer size.
-                    // At 72 bytes per row, 48 rows = 3456 bytes of image data.
-                    final int maxBandRows = 48;
-                    final int chunkSize = 256;
+                    // Keep each card image in one GS v 0 raster command whenever possible.
+                    // The previous 48-row commands plus fixed sleeps created visible feed gaps
+                    // and made the transfer unnecessarily slow. Stream the payload in larger
+                    // writes; RFCOMM provides transport flow control.
+                    final int maxBandRows = 4095;
+                    final int chunkSize = 1024;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
                     int lastReported = 0;
@@ -138,28 +136,14 @@ public class MainActivity extends Activity {
                         for (int pos = offset; pos < bandEnd; pos += chunkSize) {
                             int count = Math.min(chunkSize, bandEnd - pos);
                             out.write(raster, pos, count);
-                            out.flush();
                             int sent = pos + count;
                             if (sent - lastReported >= 16384 || sent == raster.length) {
                                 lastReported = sent;
                                 js("onAndroidPrintProgress(" + sent + ", " + raster.length + ");");
                             }
-                            if (pos + count < bandEnd) {
-                                try { Thread.sleep(80); } catch (InterruptedException interrupted) {
-                                    Thread.currentThread().interrupt();
-                                    throw new IllegalStateException("Print interrupted");
-                                }
-                            }
-                        }
-                        // Allow the printer to finish the current raster command
-                        // before the next command (required in standard mode).
-                        if (band + 1 < bands) {
-                            try { Thread.sleep(150); } catch (InterruptedException interrupted) {
-                                Thread.currentThread().interrupt();
-                                throw new IllegalStateException("Print interrupted");
-                            }
                         }
                     }
+                    out.flush();
                     out.write(new byte[]{0x1B, 0x64, 0x04});
                     out.flush();
                     js("onAndroidPrintComplete(true, 'Transfer finished: " + width + "x" + height + " px, " + raster.length + " bytes. The printer does not confirm physical completion.');");
