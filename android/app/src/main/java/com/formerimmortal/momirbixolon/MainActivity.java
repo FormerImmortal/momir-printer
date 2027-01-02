@@ -114,10 +114,11 @@ public class MainActivity extends Activity {
                     OutputStream out = socket.getOutputStream();
                     // Notify the WebView immediately so the persistent progress panel appears.
                     js("onAndroidPrintProgress(0, " + raster.length + ");");
-                    // GS v 0 accepts at most 4095 raster rows per command.
-                    // Send tall images as adjacent bands; each command advances
-                    // the print position by its own height.
-                    final int maxBandRows = 2048;
+                    // GS v 0 accepts up to 4095 raster rows per command. Use the largest
+                    // legal band so normal card images fit in one command;
+                    // this avoids sending a second raster header while the
+                    // printer may still be processing the first band.
+                    final int maxBandRows = 4095;
                     final int chunkSize = 256;
                     out.write(new byte[]{0x1B, 0x40});
                     int bands = (height + maxBandRows - 1) / maxBandRows;
