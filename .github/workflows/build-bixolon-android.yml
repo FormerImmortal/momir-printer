@@ -55,3 +55,5 @@ jobs:
           if-no-files-found: error
 
 # Trigger build for the maximum-height raster command test.
+
+# build trigger
