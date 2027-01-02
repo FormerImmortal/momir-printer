@@ -75,6 +75,21 @@
   .toggle input { cursor: pointer; }
   .message { color: #facc15; font-size: 14px; margin-top: 8px; min-height: 20px; text-align: center; }
 
+  .android-print-status {
+    width: 100%; max-width: 500px; margin: 0 auto 16px; padding: 12px;
+    border: 1px solid #46506a; border-radius: 8px; background: #111827;
+    color: #e5e7eb; font-size: 13px;
+  }
+  .android-print-status[hidden] { display: none; }
+  .android-print-status .progress-track {
+    width: 100%; height: 12px; margin-top: 8px; overflow: hidden;
+    border-radius: 999px; background: #374151;
+  }
+  .android-print-status .progress-fill {
+    width: 0%; height: 100%; background: #60a5fa; transition: width 0.12s linear;
+  }
+  .android-print-status .progress-detail { margin-top: 6px; color: #9ca3af; font-size: 12px; }
+
   .cat-diagnostic {
     width: 100%; max-width: 500px; margin: 12px auto 0; padding: 12px;
     border: 1px solid #46506a; border-radius: 8px; background: #111827;
@@ -182,6 +197,12 @@
   <div class="status-dot disconnected" id="statusDot"></div>
   <span id="statusText">Disconnected</span>
   <button class="connect-btn" id="connectBtn" onclick="connectPrinter()">Connect</button>
+</div>
+
+<div class="android-print-status" id="androidPrintStatus" hidden aria-live="polite">
+  <div id="androidPrintStatusText">Preparing print data…</div>
+  <div class="progress-track"><div class="progress-fill" id="androidPrintProgressFill"></div></div>
+  <div class="progress-detail" id="androidPrintProgressDetail">Waiting for printer transfer.</div>
 </div>
 
 <div class="loading" id="loading">Loading card database...</div>
@@ -411,9 +432,22 @@ function onAndroidPrinterConnected(ok, message) {
   showMessage(message || (ok ? 'Connected to BIXOLON printer.' : 'Could not connect to printer.'));
 }
 
+function onAndroidPrintStarted(total) {
+  const panel = document.getElementById('androidPrintStatus');
+  if (!isAndroidNative) return;
+  panel.hidden = false;
+  document.getElementById('androidPrintStatusText').textContent = 'Sending print data… 0%';
+  document.getElementById('androidPrintProgressFill').style.width = '0%';
+  document.getElementById('androidPrintProgressDetail').textContent = '0 / ' + total + ' bytes sent to Android. Paper output is not yet confirmed.';
+}
+
 function onAndroidPrintProgress(sent, total) {
-  const percent = Math.min(100, Math.floor((sent / total) * 100));
-  showMessage('Sending print data: ' + percent + '% (' + sent + ' / ' + total + ' bytes). This does not confirm paper output.');
+  const percent = total > 0 ? Math.min(100, Math.floor((sent / total) * 100)) : 0;
+  document.getElementById('androidPrintStatus').hidden = false;
+  document.getElementById('androidPrintStatusText').textContent = 'Sending print data… ' + percent + '%';
+  document.getElementById('androidPrintProgressFill').style.width = percent + '%';
+  document.getElementById('androidPrintProgressDetail').textContent =
+    sent.toLocaleString() + ' / ' + total.toLocaleString() + ' bytes sent to Android. This does not confirm paper output.';
 }
 
 let androidPrintResolver = null;
@@ -422,6 +456,14 @@ function onAndroidPrintComplete(ok, message, connected) {
   updatePrinterUI();
   document.getElementById('printBtn').disabled = (printerState !== 'ready');
   showMessage(message || (ok ? 'Card printed.' : 'Printing failed.'));
+  if (isAndroidNative) {
+    const panel = document.getElementById('androidPrintStatus');
+    panel.hidden = false;
+    document.getElementById('androidPrintStatusText').textContent =
+      ok ? 'Transfer finished. Printer output is not confirmed.' : 'Transfer failed.';
+    if (ok) document.getElementById('androidPrintProgressFill').style.width = '100%';
+    document.getElementById('androidPrintProgressDetail').textContent = message || '';
+  }
   if (androidPrintResolver) {
     const resolve = androidPrintResolver;
     androidPrintResolver = null;
@@ -437,6 +479,7 @@ function printAndroidRaster(canvas) {
     androidPrintResolver = (ok, message) => ok ? resolve() : reject(new Error(message || 'Printer failed to print.'));
     try {
       const packed = canvasToPackedBytes(canvas, false);
+      onAndroidPrintStarted(packed.length);
       let binary = '';
       for (let i = 0; i < packed.length; i += 0x8000) binary += String.fromCharCode(...packed.subarray(i, i + 0x8000));
       window.AndroidPrinter.printRaster(btoa(binary), canvas.width, canvas.height);
